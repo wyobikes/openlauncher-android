@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import xyz.dnadve.openlauncher.LauncherApp
+import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.download.DownloadHeaders
 import xyz.dnadve.openlauncher.download.Downloader
 import xyz.dnadve.openlauncher.ui.denyLocalAccess
@@ -204,13 +205,24 @@ fun BrowserEngineView(state: BrowserState, onDownload: (DownloadRequest) -> Unit
               if (scheme != "http" && scheme != "https") return true
               val host = request.url.host ?: return false
               if (!request.isForMainFrame) return false
-              // Leaving this site is allowed when the user has just tapped a link. A jump the
+              // Leaving this site is allowed when the user did something to cause it. A jump the
               // page makes by itself, or to a listed ad host, is held for the user to decide.
+              //
+              // The engine says whether a tap, click or key press started this navigation. That
+              // covers what looking at the tapped element cannot: buttons and cards that are not
+              // plain links, and links followed with a controller or keyboard, where no finger
+              // ever touches the page. The tapped-link test stays as a second way to say yes.
               val hit = view.hitTestResult.type
               val onLink = hit == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-              val tappedLink = onLink && SystemClock.uptimeMillis() - lastTapAt < TAP_WINDOW_MS
-              val verdict = guard.check(pageHost, host, request.isRedirect, tappedLink)
+              val sinceTap = SystemClock.uptimeMillis() - lastTapAt
+              val byUser = request.hasGesture() || (onLink && sinceTap < TAP_WINDOW_MS)
+              val verdict = guard.check(pageHost, host, request.isRedirect, byUser)
               if (verdict == NavigationGuard.Verdict.ALLOW) return false
+              // Hosts only, never the address: enough to see afterwards why a page did not open.
+              DiagnosticLog.log(
+                "browser",
+                "held a jump from ${pageHost ?: "(no page)"} to $host: $verdict (gesture=${request.hasGesture()}, redirect=${request.isRedirect}, on a link=$onLink, ${sinceTap} ms since the last touch)",
+              )
               state.blocked = (state.blocked ?: 0) + 1
               state.held = HeldNavigation(request.url.toString(), host, onAdList = verdict == NavigationGuard.Verdict.HOLD_LISTED)
               return true

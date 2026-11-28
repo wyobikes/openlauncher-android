@@ -5,7 +5,8 @@ package xyz.dnadve.openlauncher.browser
  *
  * Ad-funded pages often do this uninvited: a tap anywhere on the page, or a timer, sends the
  * whole tab to an advertiser. The rule here is that leaving a site needs the user to have
- * tapped an actual link. Anything else is held, and the user is shown where the page wanted to
+ * done something to cause it (the browser engine says whether a tap, click or key press started
+ * the navigation), and that a site on the ad list is never opened unasked. Anything else is held, and the user is shown where the page wanted to
  * go and can open it anyway. No Android dependencies.
  */
 class NavigationGuard(private val isListed: (host: String) -> Boolean) {
@@ -39,7 +40,7 @@ class NavigationGuard(private val isListed: (host: String) -> Boolean) {
   /**
    * Judges a main-frame navigation from the page on [pageHost] to [targetHost]. [isRedirect]
    * marks a step the server added to a navigation already judged; [tappedLink] says the user
-   * had just tapped a link when a new navigation began.
+   * caused the new navigation, by following a link or pressing something on the page.
    */
   fun check(pageHost: String?, targetHost: String, isRedirect: Boolean, tappedLink: Boolean): Verdict {
     // A redirect inherits the standing of the navigation it belongs to.
