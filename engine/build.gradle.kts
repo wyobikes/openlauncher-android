@@ -33,6 +33,14 @@ val upstreamFiles =
     Upstream("app/src/legacy/jniLibs/arm64-v8a/libvulkan_renderer.so", "jniLibs/arm64-v8a/libvulkan_renderer.so", "1cd3ae422b52424d030f3f1ac40fdccf46c74a6ea4bf6ea6e99bd9825066e805"),
     Upstream("app/src/main/jniLibs/arm64-v8a/libevshim.so", "jniLibs/arm64-v8a/libevshim.so", "64d67ac6dc356ae8c1a121331b78dbab60ea9efd516fd747e157e9325e17f490"),
     Upstream("app/src/main/jniLibs/arm64-v8a/libahbimage.so", "jniLibs/arm64-v8a/libahbimage.so", "c3aa2dd78785250d2cdfcb739ddcf1bfce48e3aed3cdb792d3c890db211ac8fa"),
+    // PulseAudio: the sound server (run as a program from the native library folder) and its modules.
+    Upstream("app/src/main/assets/pulseaudio-gamenative-20260919.tzst", "assets/pulseaudio-gamenative-20260919.tzst", "e64090772d8def3347f307a1b308713664ce027532137e6afb774931f2160259"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libpulseaudio.so", "jniLibs/arm64-v8a/libpulseaudio.so", "c70622e9dadb31aba51b36ca6313a944e0febd8beabea5ace4b9f42ce951d350"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libpulse.so", "jniLibs/arm64-v8a/libpulse.so", "061a0479989dd406924c837d7a09a59f086aec122d8b636b518da1658f225052"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libpulsecommon-13.0.so", "jniLibs/arm64-v8a/libpulsecommon-13.0.so", "febdaa6fb344775f0c980c100e33046b27c9701d24346a45890b640380147a26"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libpulsecore-13.0.so", "jniLibs/arm64-v8a/libpulsecore-13.0.so", "1bbfb039b159da9b6c0090e3309e6f686b1468e8a4d77b8a61612fa3af3e576a"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libsndfile.so", "jniLibs/arm64-v8a/libsndfile.so", "d6b61f5dddedce3cd29c5db9b58b5dd16a4b3faebfcbe925bc9432e2993831ee"),
+    Upstream("app/src/main/jniLibs/arm64-v8a/libltdl.so", "jniLibs/arm64-v8a/libltdl.so", "bc12038c8cedb7ba405b6621b579ad6b643e018b12f5f1d01e6cb78169e49907"),
   )
 
 abstract class FetchUpstreamTask : DefaultTask() {

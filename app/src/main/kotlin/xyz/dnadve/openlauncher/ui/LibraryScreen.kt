@@ -96,9 +96,9 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
       Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Empty(
           "No games yet.",
-          "Add a game you already have with + Add game, or download one in the Browser. Downloads are extracted into the games folder.",
+          "Add a game you already have with + Add game, or download one in the Browser. Downloads are extracted into the app's own storage. To copy a game over USB, put its folder here.",
         )
-        Code(app.gamesDir.path)
+        Code(app.gamesDropDir.path)
       }
     } else if (shown.isEmpty()) {
       Empty("Nothing matches.", "No game in the library is called that.")
@@ -150,6 +150,8 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
   if (adding) {
     AddGameDialog(
       gamesDir = app.gamesDir,
+      dropDir = app.gamesDropDir,
+      importDropped = app.gameStorage::importDropped,
       inLibrary = games.map { it.folder }.toSet(),
       onDismiss = { adding = false },
       onPick = { folder ->
@@ -235,12 +237,14 @@ internal fun initials(title: String): String =
  * Choosing one opens the same dialog a finished download gets.
  */
 @Composable
-private fun AddGameDialog(gamesDir: File, inLibrary: Set<String>, onDismiss: () -> Unit, onPick: (File) -> Unit) {
+private fun AddGameDialog(gamesDir: File, dropDir: File, importDropped: () -> Int, inLibrary: Set<String>, onDismiss: () -> Unit, onPick: (File) -> Unit) {
   // Null while the folder is being read.
   val folders by
     produceState<List<File>?>(null, gamesDir, inLibrary) {
       value =
         withContext(Dispatchers.IO) {
+          // Anything copied over USB since the app started is brought inside first.
+          importDropped()
           gamesDir.listFiles { file -> file.isDirectory && !file.name.startsWith(".") && file.path !in inLibrary }.orEmpty().sortedBy { it.name.lowercase() }
         }
     }
@@ -252,7 +256,7 @@ private fun AddGameDialog(gamesDir: File, inLibrary: Set<String>, onDismiss: () 
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
-          found == null -> Muted("Looking in the games folder…")
+          found == null -> Muted("Looking in the games folder… A game copied over USB is being moved in, which takes a while for a large one.")
           found.isEmpty() -> Muted("Every folder in the games folder is already in the library.")
           else -> {
             Muted("Choose the game's folder.")
@@ -270,8 +274,8 @@ private fun AddGameDialog(gamesDir: File, inLibrary: Set<String>, onDismiss: () 
             }
           }
         }
-        Muted("To add a game you already have, copy its folder here over USB:", small = true)
-        Code(gamesDir.path)
+        Muted("To add a game you already have, copy its folder here over USB, then open this again. It is moved into the app's own storage, where a game has to be to run.", small = true)
+        Code(dropDir.path)
       }
     },
     confirmButton = {},

@@ -28,6 +28,7 @@ import com.winlator.xenvironment.XEnvironment
 import com.winlator.xenvironment.components.ALSAServerComponent
 import com.winlator.xenvironment.components.BionicProgramLauncherComponent
 import com.winlator.xenvironment.components.NetworkInfoUpdateComponent
+import com.winlator.xenvironment.components.PulseAudioComponent
 import com.winlator.xenvironment.components.SysVSharedMemoryComponent
 import com.winlator.xenvironment.components.WineRequestComponent
 import com.winlator.xenvironment.components.XServerComponent
@@ -35,6 +36,7 @@ import com.winlator.xserver.XServer
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import kotlin.concurrent.thread
 
 /** What is needed to start one game. */
 data class GameLaunch(
@@ -68,6 +70,8 @@ class GameSession(
   private val onExit: (status: Int) -> Unit,
 ) {
   private var environment: XEnvironment? = null
+  private var windowsFolder: File? = null
+  private val startedAt = System.currentTimeMillis()
   private val outputCallback = Callback<String> { line -> log(line) }
 
   @Volatile private var stopped = false
@@ -75,6 +79,11 @@ class GameSession(
   fun prepareAndStart() {
     EngineRuntime.applyDefaults()
     if (!EngineRuntime.isInstalled(context)) throw IOException("The game runtime is not installed. Install it on the Proton page first.")
+    // Wine reading a game through Android's shared storage has been seen to crash the system
+    // service behind it, after which Android kills the game. Refuse rather than risk that.
+    if (launch.folder.path.startsWith("/storage/") || launch.folder.path.startsWith("/sdcard") || launch.folder.path.startsWith("/mnt/")) {
+      throw IOException("This game is still in shared storage (${launch.folder.path}). It is moved into the app's own storage when the app starts; wait a moment and try again.")
+    }
     val exeFile = File(launch.folder, launch.exe)
     if (!exeFile.isFile) throw IOException("The game's executable is missing: ${exeFile.path}")
 
@@ -86,7 +95,14 @@ class GameSession(
     val contents = ContentsManager(context).apply { syncContents() }
     val containers = ContainerManager(context)
     val container = containers.getContainerById(launch.id) ?: createContainer(imageFs)
+    // The engine's built-in default is the driver for its other kind of container. A Windows
+    // folder made by an earlier build of this app may still carry it.
+    if (!container.graphicsDriver.startsWith("wrapper", ignoreCase = true)) {
+      container.graphicsDriver = GRAPHICS_WRAPPER
+      container.saveData()
+    }
     step("Using the Windows folder ${container.rootDir.path}")
+    windowsFolder = container.rootDir
     containers.activateContainer(container)
 
     val wineInfo = WineInfo.fromIdentifier(context, contents, container.wineVersion)
@@ -104,6 +120,12 @@ class GameSession(
     }
     WineUtils.createDosdevicesSymlinks(context, container)
 
+    // An earlier build of this app set the simpler ALSA sound path, which stutters on a real device.
+    if (container.audioDriver != AUDIO_DRIVER) {
+      container.audioDriver = AUDIO_DRIVER
+      container.saveData()
+    }
+
     val envVars = EnvVars()
     installDirectX(container)
     setUpGraphics(container, imageFs, envVars, firstBoot)
@@ -113,9 +135,11 @@ class GameSession(
     envVars.put("MESA_DEBUG", "silent")
     envVars.put("MESA_NO_ERROR", "1")
     envVars.put("WINEPREFIX", imageFs.wineprefix)
-    // Errors only: enough to see why a game did not start without drowning the log.
-    envVars.put("WINEDEBUG", "err+all,fixme-all")
-    envVars.put("DXVK_LOG_LEVEL", "info")
+    // Errors, plus two things that say how a game ended: Windows programs starting and exiting
+    // with their exit codes (+process) and crashes inside them (+seh).
+    envVars.put("WINEDEBUG", "err+all,fixme-all,trace+process,warn+seh")
+    // Warnings and errors only: at "info" DXVK lists every feature of the GPU, hundreds of lines.
+    envVars.put("DXVK_LOG_LEVEL", "warn")
     envVars.put("DXVK_LOG_PATH", "none")
     // Where the path redirector sends the root filesystem's built-in paths (native/redirect-shim).
     envVars.put("OL_IMAGEFS", rootDir.path)
@@ -148,13 +172,21 @@ class GameSession(
     environment.addComponent(SysVSharedMemoryComponent(xServer, UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)))
     environment.addComponent(XServerComponent(xServer, UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.XSERVER_PATH)))
     environment.addComponent(NetworkInfoUpdateComponent())
-    envVars.put("ANDROID_ALSA_SERVER", rootPath + UnixSocketConfig.ALSA_SERVER_PATH)
-    envVars.put("ANDROID_ASERVER_USE_SHM", "true")
-    environment.addComponent(ALSAServerComponent(UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), ALSAClient.Options.fromKeyValueSet(null)))
+    if (container.audioDriver == "alsa") {
+      envVars.put("ANDROID_ALSA_SERVER", rootPath + UnixSocketConfig.ALSA_SERVER_PATH)
+      envVars.put("ANDROID_ASERVER_USE_SHM", "true")
+      environment.addComponent(ALSAServerComponent(UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), ALSAClient.Options.fromKeyValueSet(null)))
+    } else {
+      installPulseAudio()
+      envVars.put("PULSE_SERVER", rootPath + UnixSocketConfig.PULSE_SERVER_PATH)
+      // Sound out, no microphone.
+      environment.addComponent(PulseAudioComponent(UnixSocketConfig.createSocket(rootPath, UnixSocketConfig.PULSE_SERVER_PATH), container.pulseaudioLowLatency, false, true))
+    }
 
     launcher.envVars = EnvVars().apply { putAll(envVars) }
     launcher.setTerminationCallback { status ->
-      step("The game's process ended with status $status")
+      step("The game's process ended with status $status after ${(System.currentTimeMillis() - startedAt) / 1000} seconds")
+      if (status != 0 && !stopped) reportAftermath()
       if (!stopped) onExit(status ?: -1)
     }
     environment.addComponent(launcher)
@@ -171,6 +203,69 @@ class GameSession(
       stop()
       throw IOException("The engine could not be started: ${e.message}", e)
     }
+    watchForExit()
+  }
+
+  /**
+   * Notices when the game has closed. Wine's desktop and services keep running after the game's
+   * own program exits, so the process this session started never ends by itself and the last
+   * picture would stay on screen for ever. As upstream does, this asks the helper program inside
+   * Wine for the list of running Windows programs: once something other than Wine's own programs
+   * has been seen, and then is gone on two checks in a row, the game is over.
+   */
+  private fun watchForExit() {
+    val handler = xServer.winHandler
+    val lock = Object()
+    var names = ArrayList<String>()
+    var complete: List<String>? = null
+    handler.setOnGetProcessInfoListener { index, count, info ->
+      synchronized(lock) {
+        if (index == 0) names = ArrayList()
+        if (info != null) names.add(info.name.substringAfterLast('\\').substringAfterLast('/').lowercase().removeSuffix(".exe"))
+        if (count == 0 || names.size >= count) {
+          complete = names
+          lock.notifyAll()
+        }
+      }
+    }
+    thread(name = "GameExitWatch", isDaemon = true) {
+      var seenGame = false
+      var emptyChecks = 0
+      while (!stopped) {
+        Thread.sleep(1500)
+        val running =
+          synchronized(lock) {
+            complete = null
+            runCatching { handler.listProcesses() }
+            if (complete == null) lock.wait(2000)
+            complete
+          } ?: continue
+        val games = running.filter { it !in WINE_PROGRAMS }
+        if (games.isNotEmpty()) {
+          if (!seenGame) step("Running: ${games.joinToString(", ")}")
+          seenGame = true
+          emptyChecks = 0
+        } else if (seenGame && ++emptyChecks >= 2) {
+          step("The game has closed")
+          if (!stopped) onExit(0)
+          return@thread
+        }
+      }
+    }
+  }
+
+  /** Unpacks PulseAudio's helper program and modules next to the app's files, once per version of them. */
+  private fun installPulseAudio() {
+    val dir = File(context.filesDir, "pulseaudio")
+    val marker = File(dir, ".version")
+    if (runCatching { marker.readText() }.getOrNull() == PULSEAUDIO_ASSET) return
+    step("Installing the sound server")
+    dir.deleteRecursively()
+    dir.mkdirs()
+    if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context.assets, PULSEAUDIO_ASSET, dir, null)) {
+      throw IOException("The sound server could not be unpacked; it should be inside the app")
+    }
+    marker.writeText(PULSEAUDIO_ASSET)
   }
 
   /** Ends the game and shuts the engine's servers down. Safe to call more than once. */
@@ -183,13 +278,68 @@ class GameSession(
     environment = null
   }
 
+  /**
+   * The end of whatever log files the game itself wrote while it ran. Many games say why they
+   * stopped only there: Unity games, for one, keep a `Player.log` in the Windows user's folder.
+   * Looks in that folder and beside the game's program. Reads the disk; call off the main thread.
+   */
+  fun gameLogTails(lines: Int = 40): List<String> {
+    val places = listOfNotNull(windowsFolder?.let { File(it, ".wine/drive_c/users") }, File(launch.folder, launch.exe).parentFile)
+    val logs =
+      places.flatMap { place ->
+        place.walkTopDown().maxDepth(8)
+          .filter { it.isFile && it.lastModified() >= startedAt - 2000 && it.length() > 0 && isLogName(it.name) }
+          .take(200).toList()
+      }
+    return logs.sortedByDescending { it.lastModified() }.take(3).flatMap { file ->
+      val tail = runCatching { file.useLines { all -> all.toList().takeLast(lines) } }.getOrDefault(emptyList())
+      listOf("· The game's own log, ${file.name} (last ${tail.size} lines):") + tail.map { "  $it" }
+    }
+  }
+
+  /**
+   * Notes what could tell apart the ways a game can be cut short: whether Wine's other programs
+   * outlived it (then only the game went), and anything a dying program wrote to Android's log,
+   * which is where a crash in native code says what it was.
+   */
+  private fun reportAftermath() {
+    runCatching {
+      Thread.sleep(500)
+      val left = ProcessHelper.listRunningWineProcesses()
+      step(if (left.isEmpty()) "No Wine programs are left running: everything stopped together" else "${left.size} Wine programs were still running afterwards: only part of Wine stopped")
+    }
+    runCatching {
+      val process = ProcessBuilder("logcat", "-d", "-t", "600", "-v", "brief").redirectErrorStream(true).start()
+      val interesting = Regex("Fatal signal|SIGSEGV|SIGABRT|SIGILL|SIGBUS|abort|FEX|linker|CANNOT LINK|dlopen failed|Out of memory|lowmem|killed", RegexOption.IGNORE_CASE)
+      val found = process.inputStream.bufferedReader().useLines { all -> all.filter { interesting.containsMatchIn(it) && "GameSession" !in it }.toList().takeLast(25) }
+      process.destroy()
+      if (found.isNotEmpty()) {
+        step("From Android's log:")
+        found.forEach { log("  $it") }
+      }
+    }
+  }
+
+  private fun isLogName(name: String): Boolean {
+    val lower = name.lowercase()
+    return lower.endsWith(".log") || lower == "output_log.txt" || lower == "error.log" || lower.startsWith("crash") && lower.endsWith(".txt")
+  }
+
   private fun step(message: String) {
     Log.i(TAG, message)
     log("· $message")
   }
 
-  /** The drive list in the engine's own format: letter, colon, path, with nothing between drives. */
-  private fun drivesFor(folder: File) = "A:${folder.path}"
+  /**
+   * The drive list in the engine's own format: letter, colon, path, with nothing between drives.
+   * A: is the game. D: and E: are given because the engine otherwise adds its own, and its D: is
+   * the shared Downloads folder, which must be kept away from Wine (see [prepareAndStart]): here
+   * D: is the folder all games are in and E: a private scratch folder.
+   */
+  private fun drivesFor(folder: File): String {
+    val scratch = File(context.filesDir, "drive_e").apply { mkdirs() }
+    return "A:${folder.path}D:${folder.parentFile?.path ?: folder.path}E:${scratch.path}"
+  }
 
   /**
    * Makes the game's Windows folder. Upstream's `ContainerManager.createContainer` is not used
@@ -205,11 +355,11 @@ class GameSession(
     container.loadData(JSONObject().put("id", launch.id).put("name", launch.title))
     container.containerVariant = Container.BIONIC
     container.wineVersion = EngineRuntime.PROTON
+    container.graphicsDriver = GRAPHICS_WRAPPER
     container.drives = drivesFor(launch.folder)
     // Upstream picks gamescope on Adreno; the files for that are not part of this runtime.
     container.displayServer = "x11"
-    // Sound through the engine's own small ALSA server; PulseAudio needs more prebuilt programs.
-    container.audioDriver = "alsa"
+    container.audioDriver = AUDIO_DRIVER
     // The newest FEX that is packed into the app. Upstream's default is a download.
     container.setFEXCoreVersion(BUNDLED_FEX)
     // Wine's own versions of these Windows components, instead of archives this app does not carry.
@@ -337,6 +487,18 @@ class GameSession(
   companion object {
     private const val TAG = "GameSession"
     private const val BUNDLED_FEX = "2605"
+
+    /** PulseAudio, as upstream uses by default. The engine's simpler ALSA path stutters. */
+    private const val AUDIO_DRIVER = "pulseaudio"
+    private const val PULSEAUDIO_ASSET = "pulseaudio-gamenative-20260919.tzst"
+
+    /** Wine's own programs, which are running whether or not a game is. From upstream's list. */
+    private val WINE_PROGRAMS: Set<String> =
+      setOf("wineserver", "services", "start", "winhandler", "tabtip", "explorer", "winedevice", "svchost", "plugplay", "rpcss", "conhost", "wineboot") +
+        WineUtils.getEssentialServiceNames().map { it.lowercase().removeSuffix(".exe") }
+
+    /** The Vulkan wrapper over Android's GPU driver: what upstream uses for this kind of container. */
+    private const val GRAPHICS_WRAPPER = "Wrapper"
 
     /** The input the engine offers games by default: both XInput and DirectInput controllers. */
     @JvmStatic

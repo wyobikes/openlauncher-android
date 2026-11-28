@@ -54,9 +54,11 @@ Listed with their checksums in `app/.../runtime/RuntimeManifest.kt`: the root fi
 1. Make the game's Windows folder (a "container") if it has none. Upstream's `ContainerManager.createContainer` is not used, because for this kind of container it makes a "thin" folder that needs `libgnoverlay.so` preloaded; `GameSession` makes a complete one.
 2. On the first start, unpack the Windows-folder template and Proton's starter files into it and apply Wine's settings.
 3. Map the game's folder as drive `A:`, install DXVK and D8VK, install the graphics wrapper, set the audio driver.
-4. Start the engine's servers (shared memory, X11, ALSA sound) and then Wine: `wine explorer /desktop=shell,1280x720 winhandler.exe "A:\…\game.exe"`.
+4. Start the engine's servers (shared memory, X11, PulseAudio) and then Wine: `wine explorer /desktop=shell,1280x720 winhandler.exe "A:\…\game.exe"`.
 
-Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, ALSA sound, FEX 2605 (the newest packed into the app), Wine's own Windows components, a 1280×720 screen, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
+5. Watch for the game closing. Wine's desktop keeps running after the game's program exits, so the session asks Wine's helper for the list of running programs and ends when only Wine's own are left.
+
+Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a 1280×720 screen, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
 
 ## What is still to do
 

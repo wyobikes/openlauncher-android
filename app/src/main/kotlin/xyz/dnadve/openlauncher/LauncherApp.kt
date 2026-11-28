@@ -9,6 +9,7 @@ import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.download.DownloadQueue
 import xyz.dnadve.openlauncher.download.Downloader
 import xyz.dnadve.openlauncher.library.ExtractQueue
+import xyz.dnadve.openlauncher.library.GameStorage
 import xyz.dnadve.openlauncher.library.KeystoreSecretBox
 import xyz.dnadve.openlauncher.library.LibraryStore
 import xyz.dnadve.openlauncher.library.NativeArchive
@@ -51,6 +52,8 @@ class LauncherApp : Application() {
         "archives are read with ${NativeArchive.version ?: "nothing (libarchive is not available on this device)"}",
     )
     // A crash is the one thing the user cannot describe afterwards, so note it before the app dies.
+    // Games left in shared storage by an older build, or copied there over USB, are brought inside.
+    Thread({ runCatching { gameStorage.importDropped() } }, "GameImport").start()
     val previous = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, error ->
       DiagnosticLog.error("crash", "The app stopped unexpectedly on thread ${thread.name}", error)
@@ -59,16 +62,24 @@ class LauncherApp : Application() {
   }
 
   /**
-   * Where the app keeps what the user can see: external app storage, so games and downloads are
-   * reachable over USB and do not fill the small internal partition; internal storage as a fallback.
+   * Where the app keeps what the user should be able to reach over USB: downloads, logs, and the
+   * folder games can be dropped into. External app storage, with internal storage as a fallback.
    */
   val dataRoot: File by lazy { getExternalFilesDir(null) ?: filesDir }
 
   /** Finished downloads. An archive stays here only until it has been unpacked into [gamesDir]. */
   val downloadsDir: File by lazy { File(dataRoot, "downloads") }
 
-  /** Installed games, one folder each. */
-  val gamesDir: File by lazy { File(dataRoot, "games") }
+  /**
+   * Installed games, one folder each, in private storage: a game cannot be run from shared
+   * storage (see [GameStorage]).
+   */
+  val gamesDir: File by lazy { File(filesDir, "games") }
+
+  /** Where a game copied over USB is picked up from, and where older builds kept games. */
+  val gamesDropDir: File by lazy { File(dataRoot, "games") }
+
+  val gameStorage: GameStorage by lazy { GameStorage(gamesDir, gamesDropDir, library) }
 
   val httpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()

@@ -56,8 +56,10 @@ fun SettingsScreen(openMenu: (() -> Unit)?) {
   Page(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
     PageHead("Settings") { MenuButton(openMenu) }
     Card(title = "Library") {
-      Muted("Games are extracted into and launched from this folder.")
+      Muted("Games are kept in the app's own storage, which is where they have to be to run.")
       Code(app.gamesDir.path)
+      Muted("To add a game over USB, copy its folder here. It is moved into the app's storage the next time the app starts or + Add game is opened.")
+      Code(app.gamesDropDir.path)
     }
     Card(title = "Downloads") {
       Muted("Finished downloads wait here until they are extracted and added to the library.")

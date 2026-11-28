@@ -12,7 +12,7 @@ This edition is at the very start. The browser and the downloader work, and down
 - **Extraction.** A finished zip, 7z or RAR is unpacked into its own folder in the games folder and offered with **Add to library**. Multi-part archives (`.part1.rar`, `.7z.001`, `.r00`) wait until you have every part and press **Extract** on any of them. The archive is deleted once it has been unpacked without error, since a phone rarely has room for a game twice; if unpacking fails it is kept and can be tried again. Password-protected archives cannot be opened yet.
 - **The desktop launcher's look.** The same colours, the same Noto Sans and Noto Sans Mono faces, the same sidebar, cards and spacing. On a wide screen (a handheld in landscape, a tablet) the sidebar is always there; on a phone it slides in from the edge. Every control shows an accent-coloured ring when a controller or keyboard focuses it.
 
-- **The game runtime, installable.** The Proton page downloads and unpacks Proton 11 for 64-bit ARM and the small Linux system it runs in: about 310 MB to download and about 1.7 GB once unpacked (see [How much space it takes](#how-much-space-it-takes)). Each file is checked against a pinned checksum. Once it is installed, **Play** in a game's dialog starts the game on its own full-screen page, with a log to copy if it fails. This is new and has not been proven on real devices yet.
+- **The game runtime, installable.** The Proton page downloads and unpacks Proton 11 for 64-bit ARM and the small Linux system it runs in: about 310 MB to download and about 1.7 GB once unpacked (see [How much space it takes](#how-much-space-it-takes)). Each file is checked against a pinned checksum. Once it is installed, **Play** in a game's dialog starts the game on its own full-screen page, with a log to copy if it fails. It has started its first game on one device (a Snapdragon 8 Elite Gen 5 tablet on Android 16); other devices and games are untried.
 
 Devices (Syncthing pairing and save sync) and per-game settings have their pages and headings in place, and say plainly that they are not here yet.
 
@@ -35,7 +35,7 @@ Installing the runtime downloads about 310 MB (Proton 94 MB, the root filesystem
 
 Without the runtime the app takes about 90 MB, and the browser, downloader and library work as they are.
 
-Games come on top of this: each game's own files in the games folder, plus a Windows folder (a Wine prefix) for each game. How large that folder is has not been measured yet, because games cannot be started yet.
+Games come on top of this: each game's own files, kept in the app's private storage because Android cannot serve a game to Wine from shared storage, plus a Windows folder (a Wine prefix) for each game. How large that folder is has not been measured yet, because games cannot be started yet.
 
 The app targets Android 9 (API 28) on purpose. From Android 10, an app that targets a newer release may not run programs stored in its own data folder, and running Proton, Wine and the games themselves is the whole point. Winlator and its forks make the same choice.
 

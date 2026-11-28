@@ -101,9 +101,12 @@ class GameActivity : ComponentActivity() {
         log = ::addLine,
         onExit = { code ->
           DiagnosticLog.log("game", "\"${game.title}\" ended with status $code")
+          // What the game wrote in its own log often says more than Wine does. This runs on the
+          // engine's thread, so reading files here is fine.
+          if (code != 0) gameView?.gameLogTails()?.forEach(::addLine)
           runOnUiThread {
             // A clean exit goes straight back to the library; anything else stops to show why.
-            if (code == 0) leave() else showFailure("The game ended with status $code.")
+            if (code == 0) leave() else showFailure(describeExit(code))
           }
         },
         onError = { message ->
@@ -127,12 +130,25 @@ class GameActivity : ComponentActivity() {
 
   private fun addLine(line: String) {
     runCatching { logFile?.appendText(line + "\n") }
+    if (isNoise(line)) return
     runOnUiThread {
       if (line.startsWith("·")) status = line.removePrefix("· ")
       lines += line
       if (lines.size > MAX_LINES) lines.removeRange(0, lines.size - MAX_LINES)
     }
   }
+
+  /** A sentence for an exit status. Above 128 the process was ended by a signal, not by itself. */
+  private fun describeExit(code: Int): String =
+    when (code) {
+      137 -> "The game's processes were stopped (status 137). Either the game closed or crashed and Wine shut down after it, or Android stopped them. The last lines of the log usually say which."
+      139 -> "The game crashed with a memory fault (status 139)."
+      134 -> "The game stopped itself after an internal error (status 134)."
+      else -> "The game ended with status $code."
+    }
+
+  /** Whether a line is the engine's routine chatter, which is kept in the log file but not shown or copied. */
+  private fun isNoise(line: String) = line.startsWith("evshim:") || line == "_r_debug not found in ld.so" || "use_lsteamclient lsteamclient disabled" in line
 
   private fun showFailure(message: String) {
     status = message
@@ -184,15 +200,10 @@ class GameActivity : ComponentActivity() {
         items(lines) { line -> Text(line, style = CodeStyle, color = if (line.startsWith("!")) Palette.DangerText else Palette.ConsoleText) }
       }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-          onClick = {
-            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("${game.title} log", lines.joinToString("\n")))
-          },
-          Modifier.focusRing(MaterialTheme.shapes.small),
-        ) {
-          Text("Copy log")
-        }
+        // The end of the log is where the reason is, and a short paste survives a chat app that
+        // would cut a long one off in the middle.
+        Button(onClick = { copy(game, lines.takeLast(COPY_LINES)) }, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Copy last $COPY_LINES lines") }
+        OutlinedButton(onClick = { copy(game, lines) }, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Copy all") }
         if (finished) {
           OutlinedButton(onClick = ::leave, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Close") }
         } else {
@@ -201,6 +212,11 @@ class GameActivity : ComponentActivity() {
       }
       Muted("Also saved as ${logFile?.path}", small = true)
     }
+  }
+
+  private fun copy(game: Game, text: List<String>) {
+    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("${game.title} log", text.joinToString("\n")))
   }
 
   // While the menu or the log is up, keys belong to the launcher's own buttons, not to the game.
@@ -240,6 +256,7 @@ class GameActivity : ComponentActivity() {
   companion object {
     private const val EXTRA_GAME = "game"
     private const val MAX_LINES = 2000
+    private const val COPY_LINES = 80
 
     fun intent(context: Context, game: Game): Intent = Intent(context, GameActivity::class.java).putExtra(EXTRA_GAME, game.id)
   }

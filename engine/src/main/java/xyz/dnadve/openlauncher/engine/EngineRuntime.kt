@@ -1,9 +1,16 @@
 package xyz.dnadve.openlauncher.engine
 
 import android.content.Context
+import android.hardware.input.InputManager
+import android.os.Handler
+import android.os.Looper
+import android.system.Os
 import android.net.Uri
 import android.util.Log
+import app.gamenative.EngineHost
+import com.winlator.PrefManager
 import com.winlator.container.Container
+import com.winlator.inputcontrols.ControllerManager
 import com.winlator.contents.ContentProfile
 import com.winlator.contents.ContentsManager
 import com.winlator.core.DefaultVersion
@@ -25,6 +32,8 @@ import java.io.IOException
 object EngineRuntime {
   private const val TAG = "EngineRuntime"
 
+  @Volatile private var controllersReady = false
+
   /**
    * The Proton build games run with, as the engine names it once installed: the package's own
    * version name with `proton-` in front and its version code behind.
@@ -41,10 +50,41 @@ object EngineRuntime {
    */
   @JvmStatic
   fun applyDefaults() {
+    // The engine keeps a few settings of its own and fails outright if asked for one before its
+    // settings store has been opened.
+    EngineHost.context?.let { context ->
+      PrefManager.init(context)
+      // The engine's controller library (libevshim) is loaded twice: into Wine's programs, and
+      // into this app, where it signals them that the controller state changed. Both find the
+      // shared state through this variable and otherwise look under upstream's own install path,
+      // in which case no signal is ever sent and a game sees a controller that never moves.
+      // It has to be set before the engine's input class first loads the library.
+      runCatching { Os.setenv("EVSHIM_BASE_PATH", context.filesDir.path, true) }
+      // Likewise the engine's list of connected controllers, which the input side reads when a game starts.
+      if (!controllersReady) {
+        ControllerManager.getInstance().init(context)
+        // Keep that list current: a controller switched on after the app started, or mid-game,
+        // has to be given a player slot before the engine will pass its buttons on.
+        val input = context.getSystemService(Context.INPUT_SERVICE) as InputManager
+        input.registerInputDeviceListener(
+          object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(deviceId: Int) = ControllerManager.getInstance().onDeviceConnected(deviceId)
+
+            override fun onInputDeviceRemoved(deviceId: Int) = ControllerManager.getInstance().onDeviceDisconnected(deviceId)
+
+            override fun onInputDeviceChanged(deviceId: Int) = ControllerManager.getInstance().onDeviceConnected(deviceId)
+          },
+          Handler(Looper.getMainLooper()),
+        )
+        controllersReady = true
+      }
+    }
     DefaultVersion.VARIANT = Container.BIONIC
     DefaultVersion.WINE_VERSION = PROTON
     // "System" is the GPU driver the device came with: nothing to download, and good on recent Adreno chips.
     DefaultVersion.WRAPPER = "System"
+    // The engine's built-in default is the driver for its other (glibc) kind of container.
+    DefaultVersion.DEFAULT_GRAPHICS_DRIVER = "Wrapper"
   }
 
   /** Whether the root filesystem and Proton are both in place. */

@@ -57,6 +57,10 @@ class GameView(
     renderer.forceFullscreenWMClass = File(launch.exe).name
     xServer.renderer = renderer
     touchpad = TouchpadView(context, xServer, true)
+    // A touch is a click where the finger is, as on any touch screen. The engine's default is to
+    // treat the whole screen as a laptop touchpad that pushes a pointer around, which suits a
+    // phone held as a controller but leaves a tablet user tapping a button that never reacts.
+    touchpad.setTouchscreenMode(true)
     xServer.winHandler = WinHandler(xServer, xServerView)
     keyboard = Keyboard(xServer)
     GameSession.configureInput(xServer.winHandler, null)
@@ -81,6 +85,9 @@ class GameView(
       }
     }
   }
+
+  /** The end of the game's own log files, if it wrote any (see [GameSession.gameLogTails]). Reads the disk. */
+  fun gameLogTails(): List<String> = session?.gameLogTails().orEmpty()
 
   /** Ends the game on a background thread; [done] is called on that thread when everything has shut down. */
   fun stop(done: () -> Unit = {}) {
