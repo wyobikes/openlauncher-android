@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+      targetSdk is held at 28 on purpose: from Android 10 an app that targets a newer release may
+      not execute programs stored in its own data folder, and this app exists to run Proton, Wine
+      and games it has downloaded there. See app/build.gradle.kts.
+    -->
+    <issue id="ExpiredTargetSdkVersion" severity="ignore" />
+    <issue id="ExpiringTargetSdkVersion" severity="ignore" />
+    <issue id="OldTargetApi" severity="ignore" />
+
+    <!-- The game runtime is 64-bit ARM only; the x86_64 build exists for emulators, not Chromebooks. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+</lint>

@@ -1,0 +1,159 @@
+package xyz.dnadve.openlauncher.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import xyz.dnadve.openlauncher.LauncherApp
+import xyz.dnadve.openlauncher.download.DownloadWorker
+import xyz.dnadve.openlauncher.library.Game
+import xyz.dnadve.openlauncher.ui.theme.Palette
+import java.io.File
+
+/** The Library page: title, search, "+ Add game", and the grid of game cards. */
+@Composable
+fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
+  val app = LocalContext.current.applicationContext as LauncherApp
+  val games by app.library.games.collectAsStateWithLifecycle()
+  var query by rememberSaveable { mutableStateOf("") }
+  var adding by rememberSaveable { mutableStateOf(false) }
+  val scope = rememberCoroutineScope()
+  val shown = games.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
+
+  Page(Modifier.fillMaxSize()) {
+    PageHead("Library") {
+      MenuButton(openMenu)
+      if (games.isNotEmpty()) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = { query = it },
+          modifier = Modifier.widthIn(max = 260.dp).weight(1f, fill = false),
+          singleLine = true,
+          placeholder = { Text("Search") },
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        )
+      }
+      Button(onClick = { adding = true }, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("+ Add game") }
+    }
+
+    if (games.isEmpty()) {
+      Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Empty(
+          "No games yet.",
+          "Add a game you already have with + Add game, or download one in the Browser. Downloads are extracted into the games folder.",
+        )
+        Code(app.gamesDir.path)
+      }
+    } else if (shown.isEmpty()) {
+      Empty("Nothing matches.", "No game in the library is called that.")
+    } else {
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(150.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        items(shown, key = { it.id }) { game ->
+          GameCard(game, onOpen = { scope.launch { snackbar.showSnackbar("Launching games arrives with the game runtime.") } })
+        }
+      }
+    }
+  }
+
+  if (adding) {
+    AddGameDialog(
+      onDismiss = { adding = false },
+      onAdd = { title ->
+        val folder = File(app.gamesDir, DownloadWorker.safeName(title))
+        app.library.add(Game(title = title, folder = folder.path))
+        adding = false
+      },
+    )
+  }
+}
+
+/** The desktop `.game-card`: 2:3 artwork (or the gradient placeholder) over the title. */
+@Composable
+private fun GameCard(game: Game, onOpen: () -> Unit) {
+  val shape = MaterialTheme.shapes.medium
+  Column(
+    Modifier.clip(shape).background(Palette.Bg2).border(1.dp, Palette.Line, shape).focusRing(shape).clickable(onClick = onOpen)
+  ) {
+    Box(
+      Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+        .background(Brush.linearGradient(listOf(Palette.ArtGradientStart, Palette.ArtGradientEnd))),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        initials(game.title),
+        fontSize = 36.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = 2.sp,
+        color = Color.White.copy(alpha = 0.85f),
+      )
+    }
+    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(game.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Muted(if (game.exe.isEmpty()) "No executable chosen" else game.exe, small = true)
+    }
+  }
+}
+
+/** Up to three initials for the placeholder art, as the desktop does. */
+internal fun initials(title: String): String =
+  title.split(Regex("[\\s\\-_:]+")).filter { it.isNotBlank() }.take(3).joinToString("") { it.first().uppercaseChar().toString() }.ifEmpty { "?" }
+
+@Composable
+private fun AddGameDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+  var title by remember { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Add game") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Muted("Give the game a name. Its folder and executable are chosen once the game runtime is in place.")
+        OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+      }
+    },
+    confirmButton = { TextButton(onClick = { onAdd(title.trim()) }, enabled = title.isNotBlank()) { Text("Add") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
+}

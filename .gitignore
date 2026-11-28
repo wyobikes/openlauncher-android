@@ -1,0 +1,31 @@
+*.iml
+.gradle
+/.idea/
+/local.properties
+local.properties
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+.kotlin
+
+# Signing keys and their passwords must never be committed
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+
+# Built apps are published as releases, not committed
+*.apk
+*.aab
+/builds/
+
+# Rust build output
+/native/*/target/
