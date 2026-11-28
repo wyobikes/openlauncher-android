@@ -34,3 +34,4 @@ plugins {
 rootProject.name = "openlauncher"
 
 include(":app")
+include(":engine")

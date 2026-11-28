@@ -1,0 +1,69 @@
+# The game engine
+
+This module is the part of Open Launcher that runs Windows programs: Wine and Proton, a display server that draws into the app's window, audio, and controller and touch input. The launcher (`:app`) is the library, browser and downloader; nothing in there knows how a game is run.
+
+**It has not run a game on a real device yet.** The runtime installs from the launcher's Proton page and a game can be started from the Library; the code follows upstream's steps but is untested outside a compiler.
+
+## Where the code comes from
+
+`src/main/java/com/winlator/` is the engine of [GameNative](https://github.com/utkarshdalal/GameNative) (GPL-3.0), taken at commit `7b5faaab9ff66d85f726f176cf21e34b8c085087` (28 November 2026). GameNative's engine is in turn the "Bionic" branch of [Winlator](https://github.com/brunodev85/winlator), which is why the Java package is `com.winlator`. The package name has to stay: the native libraries find their Java side by it.
+
+The files are kept as upstream wrote them so that a later upstream version can be compared and brought in file by file. To see what has changed upstream, diff this folder against `app/src/main/java/com/winlator/` in their repository.
+
+### What was left out
+
+- `steampipeserver/` and `xenvironment/components/SteamClientComponent.java`: they talk to a Steam client. This launcher runs games without Steam.
+- `XrActivity.java`: the VR headset build.
+
+### What was edited
+
+One kind of edit, in four files (`container/Container.java`, `core/DXVKHelper.java`, `core/WineUtils.java`, `xenvironment/components/BionicProgramLauncherComponent.java`): upstream writes its own install path, `/data/data/app.gamenative`, into several strings. Those now call `EngineHost.dataDir()`, which gives this app's folder. Search for `EngineHost.dataDir` to find every one.
+
+## The stand-ins (`src/main/java/app/gamenative/`)
+
+Upstream's engine calls into the rest of the GameNative app for things this launcher provides differently or not at all. Rather than edit the engine wherever it does, this folder has small classes with upstream's names that give the neutral answer: not signed in to Steam, gamescope not available, frame generation off, nothing to pre-compile. `Host.kt` explains the idea and holds `EngineHost`, the one place the launcher tells the engine about itself.
+
+Six files in there are upstream's own, copied unchanged because the engine uses all of them: `data/GyroSettings.kt`, `data/ShooterModeConfig.kt`, `data/TouchGestureConfig.kt`, `events/EventDispatcher.kt`, `powercontrol/metrics/FrameTimeRing.kt` and `enums/Marker.kt`.
+
+The module's Android namespace is `app.gamenative` for the same reason: the engine's files import `app.gamenative.R` and `app.gamenative.BuildConfig`, and this makes the build generate both. It is a Java package name only. `src/main/res/` holds just the strings, lists, layouts and images the engine refers to.
+
+The build settings follow upstream's "legacy" flavour, the one that targets Android 9 as this app does (see `build.gradle.kts`).
+
+## The launcher's own code in this module (`src/main/java/xyz/dnadve/openlauncher/engine/`)
+
+`EngineRuntime` installs the runtime by driving upstream's installer classes: Proton first (a `.wcp` package handed to `ContentsManager`), then the root filesystem (`ImageFsInstaller`), then it copies the path redirector into the root filesystem. It also sets the defaults a new game container gets (Bionic, the pinned Proton, the device's own GPU driver).
+
+## The path redirector (`native/redirect-shim/`)
+
+The root filesystem was built for the Winlator app, so its libraries look for their data under `/data/data/com.winlator/files/imagefs`. Upstream fixes that with a library preloaded into every runtime program, `libredirect-bionic.so`, which rewrites such paths. Theirs is prebuilt, has `app.gamenative` compiled in, and its source is not published, so this project has its own: `libol_redirect.so`, which takes the real folder from the `OL_IMAGEFS` environment variable. **Whatever starts a game must set `OL_IMAGEFS` to the root filesystem's folder.** Upstream's also hooks `read`, `ioctl`, `readdir` and `fstatfs` for reasons that could not be determined; ours only rewrites paths.
+
+## Prebuilt files fetched by the build
+
+`build.gradle.kts` lists upstream's native libraries (`libwinlator.so`, `libwinlator_11.so`, `libxconnectorpatch.so`, `libextras.so`, `libvulkan_renderer.so`, `libevshim.so`, `libahbimage.so`) and the archives the engine unpacks at launch (graphics wrapper, DXVK, FEX, WowBox64). The build downloads each from the pinned GameNative commit and checks its SHA-256; none is kept in this repository. The source of several of these is not in GameNative's repository (`winlator/drawable.c` is in Winlator's own); building them here from source is still to do, and matters for meeting the GPL when the app is given to others.
+
+The small text files the engine reads (`gpu_cards.json`, `common_dlls.json` and others in `src/main/assets/`) are copied in.
+
+## The runtime downloads
+
+Listed with their checksums in `app/.../runtime/RuntimeManifest.kt`: the root filesystem (mirrored as release `runtime-1` of this project, because upstream serves it from its own server), Proton 11.0-3 ARM64EC from GameNative's GitHub releases, and the Windows-folder template from the pinned GameNative commit. Upstream's 178 MB "patches" archive is only for its glibc containers and is not used.
+
+## Starting a game
+
+`GameView` is what the launcher puts on screen: it owns the display server, the renderer and the touch layer. `GameSession` does the work behind it, following the steps of upstream's `XServerScreen` that a plain X11 session with no Steam client needs:
+
+1. Make the game's Windows folder (a "container") if it has none. Upstream's `ContainerManager.createContainer` is not used, because for this kind of container it makes a "thin" folder that needs `libgnoverlay.so` preloaded; `GameSession` makes a complete one.
+2. On the first start, unpack the Windows-folder template and Proton's starter files into it and apply Wine's settings.
+3. Map the game's folder as drive `A:`, install DXVK and D8VK, install the graphics wrapper, set the audio driver.
+4. Start the engine's servers (shared memory, X11, ALSA sound) and then Wine: `wine explorer /desktop=shell,1280x720 winhandler.exe "A:\…\game.exe"`.
+
+Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, ALSA sound, FEX 2605 (the newest packed into the app), Wine's own Windows components, a 1280×720 screen, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
+
+## What is still to do
+
+1. **Make it work on a real device.** None of this has run on one yet. The places most likely to need fixing: the path redirector (upstream's does more than ours), the device GPU driver through the wrapper (a Turnip driver may be needed), and sound.
+2. **Per-game settings**: screen size, GPU driver, DXVK version, on-screen controls. All exist in the engine's `Container`; none has a screen here.
+3. **Build the native libraries from source** (see above).
+
+## Licences
+
+GameNative is GPL-3.0, the same licence as this launcher. Winlator is LGPL-2.1 (the original) and MIT (the Bionic fork). The libraries this module adds: Timber, Commons Compress and the AndroidX and Material libraries (Apache 2.0), zstd-jni (BSD 2-clause) and XZ for Java (0BSD).
