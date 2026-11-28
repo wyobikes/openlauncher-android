@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import xyz.dnadve.openlauncher.LauncherApp
 import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
+import xyz.dnadve.openlauncher.library.Archives
 import xyz.dnadve.openlauncher.library.SecretSealer
 import java.io.File
 import java.io.IOException
@@ -38,6 +40,10 @@ data class DownloadItem(
   val note: String? = null,
   /** The finished file, once there is one. */
   val path: String? = null,
+  /** The game folder the file was put in, for a download that needs no unpacking (a setup program). */
+  val folder: String? = null,
+  /** One part of a multi-part archive: it is unpacked when the user says every part is there. */
+  val multipart: Boolean = false,
 ) {
   enum class Status {
     QUEUED,
@@ -99,6 +105,8 @@ class DownloadQueue(context: Context, private val sealer: SecretSealer) {
       error = info.outputData.getString(KEY_ERROR),
       note = info.outputData.getString(KEY_NOTE),
       path = info.outputData.getString(KEY_PATH),
+      folder = info.outputData.getString(KEY_FOLDER),
+      multipart = info.outputData.getBoolean(KEY_MULTIPART, false),
     )
   }
 
@@ -114,12 +122,15 @@ class DownloadQueue(context: Context, private val sealer: SecretSealer) {
     const val KEY_ERROR = "error"
     const val KEY_NOTE = "note"
     const val KEY_PATH = "path"
+    const val KEY_FOLDER = "folder"
+    const val KEY_MULTIPART = "multipart"
   }
 }
 
 /**
- * Downloads one file into the app's downloads folder. Extraction and adding to the library are
- * separate steps, so a failed extraction never costs the download.
+ * Downloads one file into the app's downloads folder, then hands it on: an archive is queued for
+ * unpacking, a Windows program gets its own folder in the games folder. Extraction and adding to
+ * the library are separate steps, so a failed extraction never costs the download.
  */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -138,7 +149,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     val temp = File(File(applicationContext.cacheDir, "downloads").apply { mkdirs() }, sha1(url))
     var downloaded = false
     return try {
-      val saved =
+      val output =
         withContext(Dispatchers.IO) {
           var lastNotified = 0L
           val result =
@@ -162,9 +173,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             result.file.delete()
           }
           DiagnosticLog.log("download", "\"${DiagnosticLog.label(title)}\" finished: ${DiagnosticLog.describe(dest)} (attempt ${runAttemptCount + 1})")
-          dest
+          handOn(app, dest)
         }
-      Result.success(workDataOf(DownloadQueue.KEY_NOTE to "Saved as ${saved.name}", DownloadQueue.KEY_PATH to saved.path))
+      Result.success(output)
     } catch (e: CancellationException) {
       throw e
     } catch (e: IOException) {
@@ -175,6 +186,27 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     } catch (e: Exception) {
       DiagnosticLog.error("download", "\"${DiagnosticLog.label(title)}\" from ${DiagnosticLog.host(url)} failed unexpectedly", e)
       fail(e.message ?: e.javaClass.simpleName)
+    }
+  }
+
+  /** Decides what a finished download is and starts whatever comes next. Returns what the Downloads page shows. */
+  private fun handOn(app: LauncherApp, file: File): Data {
+    val saved = workDataOf(DownloadQueue.KEY_NOTE to "Saved as ${file.name}", DownloadQueue.KEY_PATH to file.path)
+    return when {
+      // Nobody but the user knows when the last part has arrived, so the parts wait for Extract.
+      Archives.isMultiVolume(file) -> Data.Builder().putAll(saved).putBoolean(DownloadQueue.KEY_MULTIPART, true).build()
+      Archives.isArchive(file) -> saved.also { app.extractions.enqueue(file) }
+      // A plain Windows program, usually an installer: give it its own folder in the games folder.
+      file.extension.lowercase() in setOf("exe", "msi") -> {
+        val folder = Archives.unique(File(app.gamesDir, Archives.safeName(file.nameWithoutExtension)))
+        val moved = File(folder, file.name)
+        if (folder.mkdirs() && (file.renameTo(moved) || runCatching { file.copyTo(moved); file.delete() }.isSuccess)) {
+          workDataOf(DownloadQueue.KEY_NOTE to "Saved as ${file.name}", DownloadQueue.KEY_PATH to moved.path, DownloadQueue.KEY_FOLDER to folder.path)
+        } else {
+          saved
+        }
+      }
+      else -> saved
     }
   }
 

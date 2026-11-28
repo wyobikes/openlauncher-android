@@ -27,6 +27,6 @@ source scripts/env.sh          # JDK 21 and Android SDK under ~/Android; see the
 
 ## Layout
 
-- `app/src/main/kotlin/xyz/dnadve/openlauncher/` — `ui/` screens and theme; `browser/` WebView engine, ad blocking, navigation guard; `download/` downloader, queue, worker; `library/` game list (`LibraryStore`), `NativeArchive` (libarchive), `SecretBox` (keystore encryption); `diagnostics/` on-device log.
-- `native/adblock-bridge/` Rust (Brave adblock crate, pinned); `native/archive-bridge/` C (libarchive fetched and checksummed by Gradle).
+- `app/src/main/kotlin/xyz/dnadve/openlauncher/` — `ui/` screens and theme; `browser/` WebView engine, ad blocking, navigation guard; `download/` downloader, queue, worker; `library/` game list (`LibraryStore`), extraction (`Archives`, `ExtractWorker`, `NativeArchive` over libarchive), `ExeScanner`, `SecretBox` (keystore encryption); `diagnostics/` on-device log.
+- `native/adblock-bridge/` Rust (Brave adblock crate, pinned); `native/archive-bridge/` C (libarchive and XZ Utils fetched and checksummed by Gradle; zip, 7z and RAR only).
 - `app/src/test/` unit tests; the ad-block and archive tests load host builds of the bridges.

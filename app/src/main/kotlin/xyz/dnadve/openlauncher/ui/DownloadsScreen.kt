@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -40,10 +41,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import xyz.dnadve.openlauncher.LauncherApp
 import xyz.dnadve.openlauncher.download.DownloadItem
+import xyz.dnadve.openlauncher.library.Extraction
+import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.ui.theme.Palette
+import java.io.File
 
 /** Returns the trimmed link when it looks like a web address, else null. */
 fun validDownloadUrl(text: String): String? =
@@ -54,6 +59,9 @@ fun validDownloadUrl(text: String): String? =
 fun DownloadsScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
   val app = LocalContext.current.applicationContext as LauncherApp
   val items by app.downloads.items.collectAsStateWithLifecycle(emptyList())
+  val extractions by app.extractions.bySource.collectAsStateWithLifecycle(emptyMap())
+  val games by app.library.games.collectAsStateWithLifecycle()
+  var importing by rememberSaveable { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   var url by rememberSaveable { mutableStateOf("") }
   val trimmed = url.trim()
@@ -92,24 +100,93 @@ fun DownloadsScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
     }
 
     if (items.isEmpty()) {
-      Empty("No downloads yet.", "Paste a link above, start one from the Browser, or share a link to Open Launcher from another app.")
+      Empty(
+        "No downloads yet.",
+        "Paste a link above, start one from the Browser, or share a link to Open Launcher from another app. Archives are extracted into the games folder automatically.",
+      )
       return@Page
     }
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      items(items, key = { it.id }) { item -> DownloadRow(item, onCancel = { app.downloads.cancel(item.id) }) }
+      items(items, key = { it.id }) { item ->
+        val extraction = item.path?.let(extractions::get)
+        val folder = extraction?.folder ?: item.folder
+        DownloadRow(
+          item,
+          extraction,
+          folder = folder,
+          inLibrary = folder != null && games.any { it.folder == folder },
+          onCancel = { if (extraction?.active == true) app.extractions.cancel(extraction.id) else app.downloads.cancel(item.id) },
+          onExtract = { item.path?.let { path -> scope.launch(Dispatchers.IO) { app.extractions.enqueue(File(path)) } } },
+          onImport = { importing = folder },
+        )
+      }
     }
+  }
+
+  importing?.let { folder ->
+    ImportDialog(
+      File(folder),
+      onDismiss = { importing = null },
+      onAdd = { title, exe ->
+        app.library.add(Game(title = title, folder = folder, exe = exe))
+        importing = null
+      },
+    )
   }
 }
 
+/** What a download's row says and offers, from the download itself and the unpacking that follows it. */
+internal enum class Stage {
+  WAITING,
+  DOWNLOADING,
+  EXTRACTING,
+  /** Every part must be downloaded before the user presses Extract. */
+  MULTIPART,
+  EXTRACT_FAILED,
+  /** Unpacked into the games folder and not in the library yet. */
+  READY,
+  IN_LIBRARY,
+  /** A finished file that is not a game: nothing more to do with it. */
+  SAVED,
+  FAILED,
+  CANCELLED,
+}
+
+internal fun stageOf(item: DownloadItem, extraction: Extraction?, hasFolder: Boolean, inLibrary: Boolean): Stage =
+  when (item.status) {
+    DownloadItem.Status.QUEUED -> Stage.WAITING
+    DownloadItem.Status.RUNNING -> Stage.DOWNLOADING
+    DownloadItem.Status.FAILED -> Stage.FAILED
+    DownloadItem.Status.CANCELLED -> Stage.CANCELLED
+    DownloadItem.Status.DONE ->
+      when {
+        extraction?.active == true -> Stage.EXTRACTING
+        inLibrary -> Stage.IN_LIBRARY
+        hasFolder -> Stage.READY
+        extraction != null && extraction.status != Extraction.Status.DONE -> Stage.EXTRACT_FAILED
+        item.multipart -> Stage.MULTIPART
+        else -> Stage.SAVED
+      }
+  }
+
 @Composable
-private fun DownloadRow(item: DownloadItem, onCancel: () -> Unit) {
+private fun DownloadRow(
+  item: DownloadItem,
+  extraction: Extraction?,
+  folder: String?,
+  inLibrary: Boolean,
+  onCancel: () -> Unit,
+  onExtract: () -> Unit,
+  onImport: () -> Unit,
+) {
   val shape = MaterialTheme.shapes.medium
-  val active = item.status == DownloadItem.Status.RUNNING || item.status == DownloadItem.Status.QUEUED
+  val stage = stageOf(item, extraction, hasFolder = folder != null, inLibrary = inLibrary)
+  val failed = stage == Stage.FAILED || stage == Stage.EXTRACT_FAILED
   val line =
-    when (item.status) {
-      DownloadItem.Status.DONE -> Palette.OkLine
-      DownloadItem.Status.FAILED -> Palette.DangerLine
+    when {
+      failed -> Palette.DangerLine
+      stage == Stage.READY || stage == Stage.IN_LIBRARY -> Palette.OkLine
       else -> Palette.Line
     }
   Row(
@@ -120,36 +197,51 @@ private fun DownloadRow(item: DownloadItem, onCancel: () -> Unit) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (item.status == DownloadItem.Status.DONE) Tag("ready", color = Palette.OkText, line = Palette.Ok.copy(alpha = 0.5f))
+        if (stage == Stage.READY) Tag("ready", color = Palette.OkText, line = Palette.Ok.copy(alpha = 0.5f))
       }
       Text(
-        when (item.status) {
-          DownloadItem.Status.QUEUED -> "Waiting"
-          DownloadItem.Status.RUNNING ->
+        when (stage) {
+          Stage.WAITING -> "Waiting"
+          Stage.DOWNLOADING ->
             if (item.bytesTotal > 0) "${formatSize(item.bytesDone)} of ${formatSize(item.bytesTotal)}"
             else if (item.bytesDone > 0) formatSize(item.bytesDone) else "Starting"
-          DownloadItem.Status.DONE -> item.note ?: "Finished"
-          DownloadItem.Status.FAILED -> "Failed: ${item.error ?: "unknown error"}"
-          DownloadItem.Status.CANCELLED -> "Cancelled"
+          Stage.EXTRACTING -> if (extraction?.status == Extraction.Status.QUEUED) "Waiting to extract" else "Extracting…"
+          Stage.MULTIPART -> "Part of a multi-part archive. Download every part, then press Extract on any of them."
+          Stage.EXTRACT_FAILED ->
+            if (extraction?.status == Extraction.Status.CANCELLED) "Extraction cancelled" else "Extraction failed: ${extraction?.error ?: "unknown error"}"
+          Stage.READY -> "Ready to add"
+          Stage.IN_LIBRARY -> "In the library"
+          Stage.SAVED -> item.note ?: "Finished"
+          Stage.FAILED -> "Failed: ${item.error ?: "unknown error"}"
+          Stage.CANCELLED -> "Cancelled"
         },
         style = MaterialTheme.typography.bodySmall,
-        color = if (item.status == DownloadItem.Status.FAILED) Palette.DangerText else Palette.Muted,
+        color = if (failed) Palette.DangerText else Palette.Muted,
       )
-      if (item.status == DownloadItem.Status.RUNNING) {
-        // The desktop's 6px bar with the 3px radius.
-        val fraction = item.fraction
-        val barModifier = Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraSmall)
-        if (fraction != null) {
-          LinearProgressIndicator(progress = { fraction }, modifier = barModifier, color = Palette.Accent, trackColor = Palette.Bg3, drawStopIndicator = {})
-        } else {
-          LinearProgressIndicator(modifier = barModifier, color = Palette.Accent, trackColor = Palette.Bg3)
+      if (folder != null) Muted("→ $folder", small = true)
+      // The desktop's 6px bar with the 3px radius.
+      val barModifier = Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraSmall)
+      val fraction =
+        when {
+          stage == Stage.DOWNLOADING -> item.fraction
+          stage == Stage.EXTRACTING && extraction?.status == Extraction.Status.RUNNING -> extraction.fraction
+          else -> null
         }
+      if (fraction != null) {
+        LinearProgressIndicator(progress = { fraction }, modifier = barModifier, color = Palette.Accent, trackColor = Palette.Bg3, drawStopIndicator = {})
+      } else if (stage == Stage.DOWNLOADING || (stage == Stage.EXTRACTING && extraction?.status == Extraction.Status.RUNNING)) {
+        LinearProgressIndicator(modifier = barModifier, color = Palette.Accent, trackColor = Palette.Bg3)
       }
     }
-    if (active) {
-      IconButton(onClick = onCancel, Modifier.focusRing(MaterialTheme.shapes.small)) { Icon(Icons.Default.Close, contentDescription = "Cancel download") }
-    } else {
-      Box(Modifier.padding(end = 8.dp))
+    when (stage) {
+      Stage.WAITING, Stage.DOWNLOADING, Stage.EXTRACTING ->
+        IconButton(onClick = onCancel, Modifier.focusRing(MaterialTheme.shapes.small)) {
+          Icon(Icons.Default.Close, contentDescription = if (stage == Stage.EXTRACTING) "Cancel extraction" else "Cancel download")
+        }
+      Stage.MULTIPART, Stage.EXTRACT_FAILED ->
+        OutlinedButton(onClick = onExtract, Modifier.padding(end = 8.dp).focusRing(MaterialTheme.shapes.small)) { Text("Extract") }
+      Stage.READY -> Button(onClick = onImport, Modifier.padding(end = 8.dp).focusRing(MaterialTheme.shapes.small)) { Text("Add to library") }
+      else -> Box(Modifier.padding(end = 8.dp))
     }
   }
 }

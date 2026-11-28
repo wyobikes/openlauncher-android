@@ -1,8 +1,9 @@
-# The bridge between Open Launcher (Kotlin) and libarchive (C), which reads RAR archives.
+# The bridge between Open Launcher (Kotlin) and libarchive (C), which unpacks zip, 7z and RAR archives.
 # Built for Android by the app's Gradle build, and for this computer so the tests can run.
 #
 # LIBARCHIVE_SOURCE_DIR must point at an unpacked libarchive release; the Gradle build downloads
-# a pinned release and checks its SHA-256 before using it.
+# a pinned release and checks its SHA-256 before using it. LIBLZMA_INCLUDE_DIR and LIBLZMA_LIBRARY
+# point at a liblzma the Gradle build has made the same way just before.
 cmake_minimum_required(VERSION 3.22)
 project(archive_bridge C)
 
@@ -13,11 +14,12 @@ endif()
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Only the library, and nothing that needs another library: RAR needs none.
+# Only the library, with the two helpers the common game archives need: zlib for zip (part of
+# Android itself) and liblzma for 7z. RAR needs neither.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 foreach(feature
     TAR CPIO CAT UNZIP TEST INSTALL WERROR
-    OPENSSL MBEDTLS NETTLE CNG LIBB2 LZ4 LZO LZMA ZSTD ZLIB BZip2
+    OPENSSL MBEDTLS NETTLE CNG LIBB2 LZ4 LZO ZSTD BZip2
     LIBXML2 BSDXML EXPAT WIN32_XMLLITE PCREPOSIX PCRE2POSIX LIBGCC ICONV XATTR ACL)
   set(ENABLE_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()

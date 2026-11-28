@@ -88,7 +88,7 @@ val adblockBridgeAndroid =
 /** Where the C bridge to libarchive lives. */
 val archiveBridgeDir = rootProject.layout.projectDirectory.dir("native/archive-bridge")
 
-/** Downloads a libarchive release, checks its SHA-256, and unpacks it. */
+/** Downloads a source release, checks its SHA-256, and unpacks it. */
 abstract class FetchSourceTask @Inject constructor(private val archives: ArchiveOperations, private val files: FileSystemOperations) : DefaultTask() {
   @get:Input abstract val url: Property<String>
   @get:Input abstract val sha256: Property<String>
@@ -107,6 +107,16 @@ abstract class FetchSourceTask @Inject constructor(private val archives: Archive
   }
 }
 
+// XZ Utils (0BSD licence): liblzma, which libarchive needs to unpack 7z archives. Pinned and
+// verified the same way.
+val xzVersion = "5.8.4"
+val fetchXz =
+  tasks.register<FetchSourceTask>("fetchXz") {
+    url = "https://github.com/tukaani-project/xz/releases/download/v$xzVersion/xz-$xzVersion.tar.gz"
+    sha256 = "0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9"
+    outputDir = layout.buildDirectory.dir("xz-source")
+  }
+
 // libarchive (BSD licence), pinned to a release and verified before it is built.
 val libarchiveVersion = "3.8.11"
 val fetchLibarchive =
@@ -117,13 +127,15 @@ val fetchLibarchive =
   }
 
 /**
- * Builds libarchive and the bridge with CMake: for each kind of Android processor when [ndkDir]
+ * Builds liblzma, then libarchive and the bridge with CMake: for each kind of Android processor when [ndkDir]
  * is set, or for this computer when it is not. Needs `cmake` and `make` on the PATH.
  */
 abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
   @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val bridgeSources: DirectoryProperty
   @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val librarySources: DirectoryProperty
   @get:Input abstract val libraryFolder: Property<String>
+  @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val xzSources: DirectoryProperty
+  @get:Input abstract val xzFolder: Property<String>
   @get:Internal abstract val ndkDir: DirectoryProperty
   @get:Input @get:Optional abstract val ndkVersion: Property<String>
   @get:Input abstract val abis: ListProperty<String>
@@ -136,6 +148,7 @@ abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperati
     val out = outputDir.get().asFile
     out.deleteRecursively()
     val library = librarySources.get().asFile.resolve(libraryFolder.get())
+    val xz = xzSources.get().asFile.resolve(xzFolder.get())
     // An empty list of processor types means "this computer".
     for (abi in abis.get().ifEmpty { listOf("host") }) {
       val buildDir = workDir.get().asFile.resolve(abi)
@@ -146,13 +159,30 @@ abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperati
           "-DANDROID_ABI=$abi",
           "-DANDROID_PLATFORM=android-24",
         )
+      // liblzma first, as a static library: libarchive's build looks for a
+      // finished library, so it cannot be built in the same CMake run.
+      val xzBuild = buildDir.resolve("xz")
       exec.exec {
         commandLine(
-          listOf("cmake", "-S", bridgeSources.get().asFile.path, "-B", buildDir.path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel", "-DLIBARCHIVE_SOURCE_DIR=$library") + target
+          listOf(
+            "cmake", "-S", xz.path, "-B", xzBuild.path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel",
+            "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DXZ_THREADS=no", "-DXZ_NLS=OFF", "-DXZ_DOC=OFF",
+            "-DXZ_TOOL_XZ=OFF", "-DXZ_TOOL_XZDEC=OFF", "-DXZ_TOOL_LZMADEC=OFF", "-DXZ_TOOL_LZMAINFO=OFF", "-DXZ_TOOL_SCRIPTS=OFF",
+          ) + target
         )
       }
-      exec.exec { commandLine("cmake", "--build", buildDir.path, "--target", "archive_bridge", "--parallel") }
-      buildDir.resolve("libarchive_bridge.so").copyTo(out.resolve(if (abi == "host") "libarchive_bridge.so" else "$abi/libarchive_bridge.so"), overwrite = true)
+      exec.exec { commandLine("cmake", "--build", xzBuild.path, "--target", "liblzma", "--parallel") }
+      exec.exec {
+        commandLine(
+          listOf(
+            "cmake", "-S", bridgeSources.get().asFile.path, "-B", buildDir.resolve("bridge").path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel",
+            "-DLIBARCHIVE_SOURCE_DIR=$library",
+            "-DLIBLZMA_INCLUDE_DIR=${xz.resolve("src/liblzma/api")}", "-DLIBLZMA_LIBRARY=${xzBuild.resolve("liblzma.a")}",
+          ) + target
+        )
+      }
+      exec.exec { commandLine("cmake", "--build", buildDir.resolve("bridge").path, "--target", "archive_bridge", "--parallel") }
+      buildDir.resolve("bridge/libarchive_bridge.so").copyTo(out.resolve(if (abi == "host") "libarchive_bridge.so" else "$abi/libarchive_bridge.so"), overwrite = true)
     }
   }
 }
@@ -162,6 +192,8 @@ val archiveBridgeAndroid =
     bridgeSources = archiveBridgeDir
     librarySources = fetchLibarchive.flatMap { it.outputDir }
     libraryFolder = "libarchive-$libarchiveVersion"
+    xzSources = fetchXz.flatMap { it.outputDir }
+    xzFolder = "xz-$xzVersion"
     ndkDir = androidComponents.sdkComponents.ndkDirectory
     ndkVersion = android.ndkVersion
     abis = targetAbis
@@ -176,6 +208,8 @@ val archiveBridgeHost =
     bridgeSources = archiveBridgeDir
     librarySources = fetchLibarchive.flatMap { it.outputDir }
     libraryFolder = "libarchive-$libarchiveVersion"
+    xzSources = fetchXz.flatMap { it.outputDir }
+    xzFolder = "xz-$xzVersion"
     abis = emptyList<String>()
     javaHome = System.getProperty("java.home")
     workDir = layout.buildDirectory.dir("archive-bridge/host-work")

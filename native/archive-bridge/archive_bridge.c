@@ -2,7 +2,7 @@
  * JNI entry points for xyz.dnadve.openlauncher.library.NativeArchive.
  *
  * A reader is an open archive that is walked from front to back: ask for the next entry, then
- * either read its contents or move on. Only the RAR formats are enabled.
+ * either read its contents or move on. The zip, 7z and RAR formats are enabled.
  *
  * Text crosses the boundary as bytes, never as Java strings made here: file and entry names are
  * not always valid in the encoding JNI strings require.
@@ -36,34 +36,60 @@ static jbyteArray bytes(JNIEnv *env, const char *text) {
   return array;
 }
 
-/* Opens the archive at `path` (the bytes of its name, without a terminator). Returns 0 on failure. */
-EXPORT jlong JNICALL NAME(nativeOpen)(JNIEnv *env, jclass clazz, jbyteArray path) {
+/*
+ * Opens an archive. `paths` holds the bytes of each file name (without a terminator): one name
+ * for an ordinary archive, or every volume of a multi-part archive in order, which libarchive
+ * then reads as one. Returns 0 on failure.
+ */
+EXPORT jlong JNICALL NAME(nativeOpen)(JNIEnv *env, jclass clazz, jobjectArray paths) {
   (void)clazz;
-  jsize length = (*env)->GetArrayLength(env, path);
-  char *name = malloc((size_t)length + 1);
-  if (name == NULL) return 0;
-  (*env)->GetByteArrayRegion(env, path, 0, length, (jbyte *)name);
-  name[length] = '\0';
-
+  jsize count = (*env)->GetArrayLength(env, paths);
+  if (count <= 0) return 0;
+  /* One extra slot: the list libarchive takes ends with a null. */
+  char **names = calloc((size_t)count + 1, sizeof *names);
   reader *r = calloc(1, sizeof *r);
   struct archive *a = archive_read_new();
-  if (r == NULL || a == NULL) {
-    free(name);
-    free(r);
-    if (a != NULL) archive_read_free(a);
-    return 0;
+  int ok = names != NULL && r != NULL && a != NULL;
+  for (jsize i = 0; ok && i < count; i++) {
+    jbyteArray path = (jbyteArray)(*env)->GetObjectArrayElement(env, paths, i);
+    jsize length = path == NULL ? -1 : (*env)->GetArrayLength(env, path);
+    if (length <= 0 || (names[i] = malloc((size_t)length + 1)) == NULL) {
+      ok = 0;
+    } else {
+      (*env)->GetByteArrayRegion(env, path, 0, length, (jbyte *)names[i]);
+      names[i][length] = '\0';
+    }
+    if (path != NULL) (*env)->DeleteLocalRef(env, path);
   }
-  archive_read_support_format_rar(a);
-  archive_read_support_format_rar5(a);
-  int result = archive_read_open_filename(a, name, 64 * 1024);
-  free(name);
-  if (result != ARCHIVE_OK) {
-    archive_read_free(a);
+  if (ok) {
+    /* The formats a game download comes in. Tar and the rest are left out to keep the library small. */
+    archive_read_support_format_zip(a);
+    archive_read_support_format_7zip(a);
+    archive_read_support_format_rar(a);
+    archive_read_support_format_rar5(a);
+    ok = archive_read_open_filenames(a, (const char **)names, 256 * 1024) == ARCHIVE_OK;
+  }
+  if (names != NULL) {
+    for (jsize i = 0; i < count; i++) free(names[i]);
+    free(names);
+  }
+  if (!ok) {
+    if (a != NULL) archive_read_free(a);
     free(r);
     return 0;
   }
   r->archive = a;
   return (jlong)(intptr_t)r;
+}
+
+/* How many bytes of the archive file (or files) have been read so far, for a progress bar. */
+EXPORT jlong JNICALL NAME(nativeBytesRead)(JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  reader *r = from(handle);
+  if (r == NULL) return 0;
+  la_int64_t read = archive_filter_bytes(r->archive, -1);
+  return read < 0 ? 0 : (jlong)read;
 }
 
 /*

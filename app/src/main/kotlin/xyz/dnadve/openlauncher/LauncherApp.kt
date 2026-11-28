@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.download.DownloadQueue
 import xyz.dnadve.openlauncher.download.Downloader
+import xyz.dnadve.openlauncher.library.ExtractQueue
 import xyz.dnadve.openlauncher.library.KeystoreSecretBox
 import xyz.dnadve.openlauncher.library.LibraryStore
 import xyz.dnadve.openlauncher.library.NativeArchive
@@ -39,7 +40,7 @@ class LauncherApp : Application() {
    */
   val dataRoot: File by lazy { getExternalFilesDir(null) ?: filesDir }
 
-  /** Finished downloads, before they are extracted and added to the library. */
+  /** Finished downloads. An archive stays here only until it has been unpacked into [gamesDir]. */
   val downloadsDir: File by lazy { File(dataRoot, "downloads") }
 
   /** Installed games, one folder each. */
@@ -68,4 +69,7 @@ class LauncherApp : Application() {
   val downloader: Downloader by lazy { Downloader(httpClient) }
 
   val downloads: DownloadQueue by lazy { DownloadQueue(this, SecretSealer(secrets)) }
+
+  /** Downloaded archives being unpacked into [gamesDir]. */
+  val extractions: ExtractQueue by lazy { ExtractQueue(this) }
 }

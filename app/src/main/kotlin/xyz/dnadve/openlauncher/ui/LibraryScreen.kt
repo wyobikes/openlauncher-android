@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,9 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import xyz.dnadve.openlauncher.LauncherApp
-import xyz.dnadve.openlauncher.download.DownloadWorker
 import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.ui.theme.Palette
 import java.io.File
@@ -55,6 +60,7 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
   val games by app.library.games.collectAsStateWithLifecycle()
   var query by rememberSaveable { mutableStateOf("") }
   var adding by rememberSaveable { mutableStateOf(false) }
+  var importing by rememberSaveable { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   val shown = games.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
@@ -100,11 +106,23 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
 
   if (adding) {
     AddGameDialog(
+      gamesDir = app.gamesDir,
+      inLibrary = games.map { it.folder }.toSet(),
       onDismiss = { adding = false },
-      onAdd = { title ->
-        val folder = File(app.gamesDir, DownloadWorker.safeName(title))
-        app.library.add(Game(title = title, folder = folder.path))
+      onPick = { folder ->
         adding = false
+        importing = folder.path
+      },
+    )
+  }
+
+  importing?.let { folder ->
+    ImportDialog(
+      File(folder),
+      onDismiss = { importing = null },
+      onAdd = { title, exe ->
+        app.library.add(Game(title = title, folder = folder, exe = exe))
+        importing = null
       },
     )
   }
@@ -141,19 +159,51 @@ private fun GameCard(game: Game, onOpen: () -> Unit) {
 internal fun initials(title: String): String =
   title.split(Regex("[\\s\\-_:]+")).filter { it.isNotBlank() }.take(3).joinToString("") { it.first().uppercaseChar().toString() }.ifEmpty { "?" }
 
+/**
+ * The first step of "+ Add game": the folders in the games folder that are not in the library yet.
+ * Choosing one opens the same dialog a finished download gets.
+ */
 @Composable
-private fun AddGameDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
-  var title by remember { mutableStateOf("") }
+private fun AddGameDialog(gamesDir: File, inLibrary: Set<String>, onDismiss: () -> Unit, onPick: (File) -> Unit) {
+  // Null while the folder is being read.
+  val folders by
+    produceState<List<File>?>(null, gamesDir, inLibrary) {
+      value =
+        withContext(Dispatchers.IO) {
+          gamesDir.listFiles { file -> file.isDirectory && !file.name.startsWith(".") && file.path !in inLibrary }.orEmpty().sortedBy { it.name.lowercase() }
+        }
+    }
+  val found = folders
+  val shape = MaterialTheme.shapes.small
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Add game") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Muted("Give the game a name. Its folder and executable are chosen once the game runtime is in place.")
-        OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
+        when {
+          found == null -> Muted("Looking in the games folder…")
+          found.isEmpty() -> Muted("Every folder in the games folder is already in the library.")
+          else -> {
+            Muted("Choose the game's folder.")
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              items(found, key = { it.path }) { folder ->
+                Text(
+                  folder.name,
+                  Modifier.fillMaxWidth().clip(shape).background(Palette.Bg3).border(1.dp, Palette.Line, shape).focusRing(shape)
+                    .clickable { onPick(folder) }
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+        Muted("To add a game you already have, copy its folder here over USB:", small = true)
+        Code(gamesDir.path)
       }
     },
-    confirmButton = { TextButton(onClick = { onAdd(title.trim()) }, enabled = title.isNotBlank()) { Text("Add") } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    confirmButton = {},
+    dismissButton = { TextButton(onClick = onDismiss, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Cancel") } },
   )
 }

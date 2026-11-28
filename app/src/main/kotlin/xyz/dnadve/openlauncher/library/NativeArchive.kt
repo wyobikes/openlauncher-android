@@ -7,12 +7,11 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * A RAR archive read with libarchive (BSD licence), through the small C bridge in
+ * A zip, 7z or RAR archive read with libarchive (BSD licence), through the small C bridge in
  * `native/archive-bridge`.
  *
  * libarchive reads an archive from front to back: ask for the [next] entry, then either read its
- * contents or ask for the one after. Reaching a page in the middle therefore means stepping over
- * the entries before it, which is quick unless the archive is "solid".
+ * contents or ask for the one after.
  *
  * One reader belongs to one thread at a time.
  */
@@ -35,21 +34,27 @@ class NativeArchive private constructor(private var handle: Long) : Closeable {
     }
   }
 
-  /** Copies the current entry's contents to [out], refusing to go past [limit] bytes. Returns the count. */
+  /**
+   * Copies the current entry's contents to [out] and returns the count. [onChunk] is called after
+   * every piece written, so the caller can show progress or stop by throwing.
+   */
   @Synchronized
-  fun copyTo(out: OutputStream, limit: Long): Long {
+  fun copyTo(out: OutputStream, onChunk: () -> Unit = {}): Long {
     check(handle != 0L) { "archive is closed" }
-    val buffer = ByteArray(64 * 1024)
+    val buffer = ByteArray(256 * 1024)
     var total = 0L
     while (true) {
       val read = nativeRead(handle, buffer, buffer.size)
       if (read == 0) return total
       if (read < 0) throw IOException(lastError() ?: "This archive is damaged")
       total += read
-      if (total > limit) throw IOException("This page is too large to open")
       out.write(buffer, 0, read)
+      onChunk()
     }
   }
+
+  /** How much of the archive file (all volumes together) has been read so far. */
+  @Synchronized fun bytesRead(): Long = if (handle != 0L) nativeBytesRead(handle) else 0
 
   /** Whether the archive says it holds password-protected content. Reliable once [next] has been called. */
   @Synchronized fun hasEncryptedEntries(): Boolean = handle != 0L && nativeHasEncryptedEntries(handle) == 1
@@ -81,14 +86,20 @@ class NativeArchive private constructor(private var handle: Long) : Closeable {
       if (path != null) System.load(path) else System.loadLibrary("archive_bridge")
     }
 
-    fun open(file: File): NativeArchive {
-      if (!available) throw IOException("RAR support is not available on this device")
-      val handle = nativeOpen(file.path.toByteArray(Charsets.UTF_8))
-      if (handle == 0L) throw IOException("This is not a RAR archive the app can read")
+    /** Opens one archive, or every volume of a multi-part archive given in order. */
+    fun open(volumes: List<File>): NativeArchive {
+      require(volumes.isNotEmpty())
+      if (!available) throw IOException("Archive support is not available on this device")
+      val handle = nativeOpen(Array(volumes.size) { volumes[it].path.toByteArray(Charsets.UTF_8) })
+      if (handle == 0L) throw IOException("This is not a zip, 7z or RAR archive the app can read")
       return NativeArchive(handle)
     }
 
-    @JvmStatic private external fun nativeOpen(path: ByteArray): Long
+    fun open(file: File): NativeArchive = open(listOf(file))
+
+    @JvmStatic private external fun nativeOpen(paths: Array<ByteArray>): Long
+
+    @JvmStatic private external fun nativeBytesRead(handle: Long): Long
 
     @JvmStatic private external fun nativeNext(handle: Long): Int
 
