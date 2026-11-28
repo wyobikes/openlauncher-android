@@ -1,5 +1,7 @@
 package xyz.dnadve.openlauncher.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -61,6 +66,9 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
   var query by rememberSaveable { mutableStateOf("") }
   var adding by rememberSaveable { mutableStateOf(false) }
   var importing by rememberSaveable { mutableStateOf<String?>(null) }
+  var openId by rememberSaveable { mutableStateOf<String?>(null) }
+  // The games whose Steam name and cover are being fetched right now.
+  var applying by remember { mutableStateOf(emptySet<String>()) }
   val scope = rememberCoroutineScope()
   val shown = games.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }
 
@@ -98,10 +106,36 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
         modifier = Modifier.fillMaxSize(),
       ) {
         items(shown, key = { it.id }) { game ->
-          GameCard(game, onOpen = { scope.launch { snackbar.showSnackbar("Launching games arrives with the game runtime.") } })
+          GameCard(game, onOpen = { openId = game.id })
         }
       }
     }
+  }
+
+  games.firstOrNull { it.id == openId }?.let { game ->
+    GameDialog(
+      game,
+      app.steam,
+      applying = game.id in applying,
+      onApply = { match ->
+        applying = applying + game.id
+        // Started from the page, not the dialog, so closing the dialog does not stop the download.
+        scope.launch {
+          val cover = withContext(Dispatchers.IO) { app.steam.fetchCover(game.id, match.appId) }
+          // Re-read the game: it may have been changed or removed while the cover was on its way.
+          app.library.games.value.firstOrNull { it.id == game.id }?.let {
+            app.library.replace(it.copy(title = match.name.trim(), steamAppId = match.appId, cover = cover?.path))
+          }
+          applying = applying - game.id
+          if (cover == null) snackbar.showSnackbar("Steam has no cover for ${match.name}, or it could not be downloaded.")
+        }
+      },
+      onClearMatch = {
+        scope.launch(Dispatchers.IO) { app.steam.clearArt(game.id) }
+        app.library.replace(game.copy(steamAppId = null, cover = null))
+      },
+      onDismiss = { openId = null },
+    )
   }
 
   if (adding) {
@@ -128,10 +162,24 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
   }
 }
 
+/**
+ * Reads a saved cover from storage, at half size: the file is 1200×1800 and a card is far smaller.
+ * Null while it loads and when there is no cover (or the file has gone).
+ */
+@Composable
+private fun rememberCover(path: String?): ImageBitmap? {
+  val cover by
+    produceState<ImageBitmap?>(null, path) {
+      value = path?.let { withContext(Dispatchers.IO) { BitmapFactory.decodeFile(it, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap() } }
+    }
+  return cover
+}
+
 /** The desktop `.game-card`: 2:3 artwork (or the gradient placeholder) over the title. */
 @Composable
 private fun GameCard(game: Game, onOpen: () -> Unit) {
   val shape = MaterialTheme.shapes.medium
+  val cover = rememberCover(game.cover)
   Column(
     Modifier.clip(shape).background(Palette.Bg2).border(1.dp, Palette.Line, shape).focusRing(shape).clickable(onClick = onOpen)
   ) {
@@ -140,13 +188,27 @@ private fun GameCard(game: Game, onOpen: () -> Unit) {
         .background(Brush.linearGradient(listOf(Palette.ArtGradientStart, Palette.ArtGradientEnd))),
       contentAlignment = Alignment.Center,
     ) {
-      Text(
-        initials(game.title),
-        fontSize = 36.sp,
-        fontWeight = FontWeight.Black,
-        letterSpacing = 2.sp,
-        color = Color.White.copy(alpha = 0.85f),
-      )
+      if (cover != null) {
+        Image(cover, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+      } else {
+        Text(
+          initials(game.title),
+          fontSize = 36.sp,
+          fontWeight = FontWeight.Black,
+          letterSpacing = 2.sp,
+          color = Color.White.copy(alpha = 0.85f),
+        )
+        // The desktop's `.identify-badge`: this game has not been matched to Steam yet.
+        if (game.steamAppId == null) {
+          Text(
+            "Identify",
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White.copy(alpha = 0.85f),
+          )
+        }
+      }
     }
     Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(game.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

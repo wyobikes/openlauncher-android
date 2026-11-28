@@ -19,7 +19,8 @@ data class Game(
   val exe: String = "",
   /** Steam app id when the game has been matched, for artwork and save locations. */
   val steamAppId: Long? = null,
-  val artworkUrl: String? = null,
+  /** The game's 600×900 cover from Steam, as a file the app has saved; null until the game is matched. */
+  val cover: String? = null,
   val addedAt: Long = System.currentTimeMillis(),
   val lastPlayedAt: Long? = null,
 )

@@ -12,6 +12,7 @@ import xyz.dnadve.openlauncher.library.LibraryStore
 import xyz.dnadve.openlauncher.library.NativeArchive
 import xyz.dnadve.openlauncher.library.SecretBox
 import xyz.dnadve.openlauncher.library.SecretSealer
+import xyz.dnadve.openlauncher.library.Steam
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +66,9 @@ class LauncherApp : Application() {
   val secrets: SecretBox by lazy { KeystoreSecretBox() }
 
   val library: LibraryStore by lazy { LibraryStore(File(filesDir, "library.json")) }
+
+  /** Matches games to their Steam store entry for the official name and cover. No Steam client is involved. */
+  val steam: Steam by lazy { Steam(httpClient, File(filesDir, "art")) }
 
   val downloader: Downloader by lazy { Downloader(httpClient) }
 

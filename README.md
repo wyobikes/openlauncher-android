@@ -6,7 +6,7 @@ This edition is at the very start. The browser and the downloader work, and down
 
 ## What it does today
 
-- **Library.** Keeps your list of games with the desktop launcher's card grid. **+ Add game** lists the folders in the games folder that are not in the library yet, finds the `.exe` files inside and suggests the likeliest one, the same way the desktop launcher does. Steam matching and artwork are not here yet.
+- **Library.** Keeps your list of games with the desktop launcher's card grid. **+ Add game** lists the folders in the games folder that are not in the library yet, finds the `.exe` files inside and suggests the likeliest one, the same way the desktop launcher does. Tap a game and it is looked up in the Steam store by name ("Is this game Hades?"); say yes, or search for the right one, and the card takes the official name and cover. Only the store's public pages are used: no Steam account and no Steam client.
 - **Browser.** The system WebView with Brave's ad-block engine running the uBlock Origin filter lists (EasyList, EasyPrivacy and uBlock's own) plus large domain lists. Pop-ups are refused, and a page cannot send you to another site unless you tapped a link. Tap a download link and the file goes to the downloader with the page's cookies and referrer, so links behind a login work.
 - **Downloads.** A queue that survives the app being closed, resumes interrupted files, retries on bad connections, and shows progress in a notification. Paste a link, start one from the browser, or share a link to Open Launcher from another app.
 - **Extraction.** A finished zip, 7z or RAR is unpacked into its own folder in the games folder and offered with **Add to library**. Multi-part archives (`.part1.rar`, `.7z.001`, `.r00`) wait until you have every part and press **Extract** on any of them. The archive is deleted once it has been unpacked without error, since a phone rarely has room for a game twice; if unpacking fails it is kept and can be tried again. Password-protected archives cannot be opened yet.
@@ -24,9 +24,8 @@ The app targets Android 9 (API 28) on purpose. From Android 10, an app that targ
 
 The plan, in order:
 
-1. **Steam matching and artwork** for the library's cards.
-2. **The game runtime.** Proton built for 64-bit ARM with FEX translating x86 code, as Valve does for the Steam Frame, downloaded from GitHub releases the way the desktop edition fetches GE-Proton, with no Steam client involved. Around it, the pieces every Windows-on-Android launcher needs: an in-process display server drawing into the app's window, Turnip for Adreno Vulkan, audio and input mapping. This code is being brought in as its own Gradle module so the launcher stays separate from it.
-3. **Debrid**, **Devices** and **Saves**, matching the desktop editions.
+1. **The game runtime.** Proton built for 64-bit ARM with FEX translating x86 code, as Valve does for the Steam Frame, downloaded from GitHub releases the way the desktop edition fetches GE-Proton, with no Steam client involved. Around it, the pieces every Windows-on-Android launcher needs: an in-process display server drawing into the app's window, Turnip for Adreno Vulkan, audio and input mapping. This code is being brought in as its own Gradle module so the launcher stays separate from it.
+2. **Debrid**, **Devices** and **Saves**, matching the desktop editions.
 
 ## Building it yourself
 
