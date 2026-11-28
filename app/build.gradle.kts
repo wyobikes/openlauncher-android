@@ -117,6 +117,16 @@ val fetchXz =
     outputDir = layout.buildDirectory.dir("xz-source")
   }
 
+// Zstandard (BSD licence): the compression newer zip and 7z archives use. Pinned and verified
+// the same way.
+val zstdVersion = "1.6.0"
+val fetchZstd =
+  tasks.register<FetchSourceTask>("fetchZstd") {
+    url = "https://github.com/meta/zstd/releases/download/v$zstdVersion/zstd-$zstdVersion.tar.gz"
+    sha256 = "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8"
+    outputDir = layout.buildDirectory.dir("zstd-source")
+  }
+
 // libarchive (BSD licence), pinned to a release and verified before it is built.
 val libarchiveVersion = "3.8.11"
 val fetchLibarchive =
@@ -127,7 +137,7 @@ val fetchLibarchive =
   }
 
 /**
- * Builds liblzma, then libarchive and the bridge with CMake: for each kind of Android processor when [ndkDir]
+ * Builds liblzma and libzstd, then libarchive and the bridge with CMake: for each kind of Android processor when [ndkDir]
  * is set, or for this computer when it is not. Needs `cmake` and `make` on the PATH.
  */
 abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
@@ -136,6 +146,8 @@ abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperati
   @get:Input abstract val libraryFolder: Property<String>
   @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val xzSources: DirectoryProperty
   @get:Input abstract val xzFolder: Property<String>
+  @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val zstdSources: DirectoryProperty
+  @get:Input abstract val zstdFolder: Property<String>
   @get:Internal abstract val ndkDir: DirectoryProperty
   @get:Input @get:Optional abstract val ndkVersion: Property<String>
   @get:Input abstract val abis: ListProperty<String>
@@ -149,6 +161,7 @@ abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperati
     out.deleteRecursively()
     val library = librarySources.get().asFile.resolve(libraryFolder.get())
     val xz = xzSources.get().asFile.resolve(xzFolder.get())
+    val zstd = zstdSources.get().asFile.resolve(zstdFolder.get())
     // An empty list of processor types means "this computer".
     for (abi in abis.get().ifEmpty { listOf("host") }) {
       val buildDir = workDir.get().asFile.resolve(abi)
@@ -172,12 +185,25 @@ abstract class CmakeBridgeTask @Inject constructor(private val exec: ExecOperati
         )
       }
       exec.exec { commandLine("cmake", "--build", xzBuild.path, "--target", "liblzma", "--parallel") }
+      // libzstd the same way: only the static library, without the command-line program.
+      val zstdBuild = buildDir.resolve("zstd")
+      exec.exec {
+        commandLine(
+          listOf(
+            "cmake", "-S", zstd.resolve("build/cmake").path, "-B", zstdBuild.path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DZSTD_BUILD_STATIC=ON", "-DZSTD_BUILD_SHARED=OFF", "-DZSTD_BUILD_PROGRAMS=OFF",
+            "-DZSTD_BUILD_TESTS=OFF", "-DZSTD_MULTITHREAD_SUPPORT=OFF", "-DZSTD_LEGACY_SUPPORT=OFF",
+          ) + target
+        )
+      }
+      exec.exec { commandLine("cmake", "--build", zstdBuild.path, "--target", "libzstd_static", "--parallel") }
       exec.exec {
         commandLine(
           listOf(
             "cmake", "-S", bridgeSources.get().asFile.path, "-B", buildDir.resolve("bridge").path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel",
             "-DLIBARCHIVE_SOURCE_DIR=$library",
             "-DLIBLZMA_INCLUDE_DIR=${xz.resolve("src/liblzma/api")}", "-DLIBLZMA_LIBRARY=${xzBuild.resolve("liblzma.a")}",
+            "-DZSTD_INCLUDE_DIR=${zstd.resolve("lib")}", "-DZSTD_LIBRARY=${zstdBuild.resolve("lib/libzstd.a")}",
           ) + target
         )
       }
@@ -194,6 +220,8 @@ val archiveBridgeAndroid =
     libraryFolder = "libarchive-$libarchiveVersion"
     xzSources = fetchXz.flatMap { it.outputDir }
     xzFolder = "xz-$xzVersion"
+    zstdSources = fetchZstd.flatMap { it.outputDir }
+    zstdFolder = "zstd-$zstdVersion"
     ndkDir = androidComponents.sdkComponents.ndkDirectory
     ndkVersion = android.ndkVersion
     abis = targetAbis
@@ -210,6 +238,8 @@ val archiveBridgeHost =
     libraryFolder = "libarchive-$libarchiveVersion"
     xzSources = fetchXz.flatMap { it.outputDir }
     xzFolder = "xz-$xzVersion"
+    zstdSources = fetchZstd.flatMap { it.outputDir }
+    zstdFolder = "zstd-$zstdVersion"
     abis = emptyList<String>()
     javaHome = System.getProperty("java.home")
     workDir = layout.buildDirectory.dir("archive-bridge/host-work")

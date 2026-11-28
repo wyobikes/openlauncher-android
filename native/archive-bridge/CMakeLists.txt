@@ -3,7 +3,8 @@
 #
 # LIBARCHIVE_SOURCE_DIR must point at an unpacked libarchive release; the Gradle build downloads
 # a pinned release and checks its SHA-256 before using it. LIBLZMA_INCLUDE_DIR and LIBLZMA_LIBRARY
-# point at a liblzma the Gradle build has made the same way just before.
+# point at a liblzma the Gradle build has made the same way just before, and ZSTD_INCLUDE_DIR and
+# ZSTD_LIBRARY at a libzstd.
 cmake_minimum_required(VERSION 3.22)
 project(archive_bridge C)
 
@@ -14,12 +15,13 @@ endif()
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Only the library, with the two helpers the common game archives need: zlib for zip (part of
-# Android itself) and liblzma for 7z. RAR needs neither.
+# Only the library, with the helpers the common game archives need: zlib for zip (part of
+# Android itself), liblzma for 7z, and libzstd for the newer zips and 7z files that use
+# Zstandard. RAR needs none of them.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 foreach(feature
     TAR CPIO CAT UNZIP TEST INSTALL WERROR
-    OPENSSL MBEDTLS NETTLE CNG LIBB2 LZ4 LZO ZSTD BZip2
+    OPENSSL MBEDTLS NETTLE CNG LIBB2 LZ4 LZO BZip2
     LIBXML2 BSDXML EXPAT WIN32_XMLLITE PCREPOSIX PCRE2POSIX LIBGCC ICONV XATTR ACL)
   set(ENABLE_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()

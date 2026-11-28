@@ -19,7 +19,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * Unpacking real archives with the libarchive bridge built for this computer. The 7z files in
  * `src/test/resources/archives` were made with 7-Zip from a folder `My Game` holding
- * `bin/game.exe`, `data.bin` and `readme.txt`; zips and RARs are written by the tests themselves.
+ * `bin/game.exe`, `data.bin` and `readme.txt`, and `zstd.zip` from the same folder; other zips and
+ * the RARs are written by the tests themselves.
  */
 class ArchivesTest {
   @get:Rule val tmp = TemporaryFolder()
@@ -111,6 +112,14 @@ class ArchivesTest {
     val games = tmp.newFolder("games")
     val folder = Archives.extractInto(fixture("game.7z"), games)
     assertEquals(File(games, "My Game"), folder)
+    assertIsTheFixtureGame(folder)
+  }
+
+  @Test
+  fun unpacksAZipCompressedWithZstandard() {
+    // Newer archivers write these (zip method 93); the fixture was made with Python's zipfile.
+    val folder = Archives.extractInto(fixture("zstd.zip"), tmp.newFolder("games"))
+    assertEquals("My Game", folder.name)
     assertIsTheFixtureGame(folder)
   }
 

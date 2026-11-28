@@ -35,7 +35,7 @@ You need a JDK (17 or newer), the Android SDK with the NDK version named in `app
 rustup target add aarch64-linux-android x86_64-linux-android
 ```
 
-Two parts are native code built from source: the ad-block engine (Rust) and libarchive with liblzma (C). The build downloads one pinned release of libarchive and one of XZ Utils and checks each one's SHA-256 before using it.
+Two parts are native code built from source: the ad-block engine (Rust) and libarchive with liblzma and Zstandard (C). The build downloads one pinned release each of libarchive, XZ Utils and Zstandard and checks each one's SHA-256 before using it.
 
 Point the build at your toolchain, then build:
 
@@ -69,4 +69,4 @@ The browser, downloader and archive code began life in [Open Reader](https://git
 
 Open Launcher is free software under the [GNU General Public License v3.0 or later](LICENSE).
 
-It builds on other people's work: AndroidX and Jetpack Compose, OkHttp and kotlinx.serialization (Apache 2.0); adblock-rust by Brave (MPL 2.0), built from source; libarchive (BSD 2-clause) and liblzma from XZ Utils (0BSD), built from source; the EasyList and EasyPrivacy lists (GPL 3.0 or CC BY-SA 3.0), uBlock Origin's filter lists (GPL 3.0), Steven Black's hosts list (MIT) and the HaGeZi lists (GPL 3.0), downloaded at run time; and the Noto Sans and Noto Sans Mono fonts (licence in `licenses/`).
+It builds on other people's work: AndroidX and Jetpack Compose, OkHttp and kotlinx.serialization (Apache 2.0); adblock-rust by Brave (MPL 2.0), built from source; libarchive (BSD 2-clause), liblzma from XZ Utils (0BSD) and Zstandard (BSD 3-clause), built from source; the EasyList and EasyPrivacy lists (GPL 3.0 or CC BY-SA 3.0), uBlock Origin's filter lists (GPL 3.0), Steven Black's hosts list (MIT) and the HaGeZi lists (GPL 3.0), downloaded at run time; and the Noto Sans and Noto Sans Mono fonts (licence in `licenses/`).
