@@ -50,21 +50,6 @@ fun DevicesScreen(openMenu: (() -> Unit)?) {
 }
 
 @Composable
-fun ProtonScreen(openMenu: (() -> Unit)?) {
-  Page(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-    PageHead("Proton") { MenuButton(openMenu) }
-    Card(title = "Installed") { Muted("No Proton builds found. Download one below.") }
-    Card(title = "Download") {
-      Muted(
-        "On Android, games run through Proton built for 64-bit ARM, with FEX translating the game's x86 code. " +
-          "This page will list those builds and fetch them from their GitHub releases, the way the desktop edition fetches GE-Proton."
-      )
-      Notice("The game runtime is not part of this build yet. Downloads and the browser work; launching games does not.", warn = true)
-    }
-  }
-}
-
-@Composable
 fun SettingsScreen(openMenu: (() -> Unit)?) {
   val app = LocalContext.current.applicationContext as LauncherApp
   var showLog by rememberSaveable { mutableStateOf(false) }

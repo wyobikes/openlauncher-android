@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.dnadve.openlauncher.LauncherApp
+import xyz.dnadve.openlauncher.engine.EngineRuntime
 import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.ui.theme.Palette
 import java.io.File
@@ -61,12 +62,15 @@ import java.io.File
 /** The Library page: title, search, "+ Add game", and the grid of game cards. */
 @Composable
 fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
-  val app = LocalContext.current.applicationContext as LauncherApp
+  val context = LocalContext.current
+  val app = context.applicationContext as LauncherApp
   val games by app.library.games.collectAsStateWithLifecycle()
   var query by rememberSaveable { mutableStateOf("") }
   var adding by rememberSaveable { mutableStateOf(false) }
   var importing by rememberSaveable { mutableStateOf<String?>(null) }
   var openId by rememberSaveable { mutableStateOf<String?>(null) }
+  // Checked when a game is opened, so that it is right after a visit to the Proton page. Null while checking.
+  val runtimeReady by produceState<Boolean?>(null, openId) { value = withContext(Dispatchers.IO) { EngineRuntime.isInstalled(app) } }
   // The games whose Steam name and cover are being fetched right now.
   var applying by remember { mutableStateOf(emptySet<String>()) }
   val scope = rememberCoroutineScope()
@@ -135,6 +139,11 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
         app.library.replace(game.copy(steamAppId = null, cover = null))
       },
       onDismiss = { openId = null },
+      runtimeReady = runtimeReady,
+      onPlay = {
+        openId = null
+        context.startActivity(GameActivity.intent(context, game))
+      },
     )
   }
 

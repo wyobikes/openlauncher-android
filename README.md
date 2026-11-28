@@ -2,7 +2,7 @@
 
 The Android edition of [Open Launcher](https://github.com/wyobikes/openlauncher): a game launcher that runs Windows games through Proton without Steam, downloads fast, and has a real browser built in. Same product, same look, built for phones and Android gaming handhelds with controller navigation.
 
-This edition is at the very start. The browser and the downloader work, and downloaded games are unpacked and added to the library. Launching games does not work yet: the game runtime is the next piece, and it is a large one (see [Where this is going](#where-this-is-going)).
+This edition is at the very start. The browser and the downloader work, and downloaded games are unpacked and added to the library. Launching games is being brought up and is not reliable yet: the game runtime is the next piece, and it is a large one (see [Where this is going](#where-this-is-going)).
 
 ## What it does today
 
@@ -12,11 +12,30 @@ This edition is at the very start. The browser and the downloader work, and down
 - **Extraction.** A finished zip, 7z or RAR is unpacked into its own folder in the games folder and offered with **Add to library**. Multi-part archives (`.part1.rar`, `.7z.001`, `.r00`) wait until you have every part and press **Extract** on any of them. The archive is deleted once it has been unpacked without error, since a phone rarely has room for a game twice; if unpacking fails it is kept and can be tried again. Password-protected archives cannot be opened yet.
 - **The desktop launcher's look.** The same colours, the same Noto Sans and Noto Sans Mono faces, the same sidebar, cards and spacing. On a wide screen (a handheld in landscape, a tablet) the sidebar is always there; on a phone it slides in from the edge. Every control shows an accent-coloured ring when a controller or keyboard focuses it.
 
-Devices (Syncthing pairing and save sync), Proton builds and per-game settings have their pages and headings in place, and say plainly that they are not here yet.
+- **The game runtime, installable.** The Proton page downloads and unpacks Proton 11 for 64-bit ARM and the small Linux system it runs in: about 310 MB to download and about 1.7 GB once unpacked (see [How much space it takes](#how-much-space-it-takes)). Each file is checked against a pinned checksum. Once it is installed, **Play** in a game's dialog starts the game on its own full-screen page, with a log to copy if it fails. This is new and has not been proven on real devices yet.
+
+Devices (Syncthing pairing and save sync) and per-game settings have their pages and headings in place, and say plainly that they are not here yet.
 
 ## What it runs on
 
 Android 9 or later, 64-bit ARM. The game runtime will need a Qualcomm Snapdragon with an Adreno 7xx or newer GPU, the same as every Windows-on-Android project; until then the app itself runs on any 64-bit ARM device, and an x86_64 build exists for the emulator.
+
+## How much space it takes
+
+About **1.8 GB** on the device with the game runtime installed, before any games:
+
+| Part | Size |
+| --- | --- |
+| The app itself | about 90 MB |
+| Proton 11.0-3, unpacked | about 800 MB |
+| The Linux root filesystem, unpacked | about 860 MB |
+| The Windows-folder template, kept for setting up each game | 40 MB |
+
+Installing the runtime downloads about 310 MB (Proton 94 MB, the root filesystem 175 MB, the template 40 MB). The first two are deleted once unpacked, but they sit beside the unpacked files while that happens, so the Proton page asks for about 2.3 GB free before it starts.
+
+Without the runtime the app takes about 90 MB, and the browser, downloader and library work as they are.
+
+Games come on top of this: each game's own files in the games folder, plus a Windows folder (a Wine prefix) for each game. How large that folder is has not been measured yet, because games cannot be started yet.
 
 The app targets Android 9 (API 28) on purpose. From Android 10, an app that targets a newer release may not run programs stored in its own data folder, and running Proton, Wine and the games themselves is the whole point. Winlator and its forks make the same choice.
 
@@ -59,6 +78,7 @@ Run the unit tests with `./gradlew testDebugUnitTest`.
   - `download/` — the downloader, the queue and the worker.
   - `library/` — the game list, archive extraction, the executable finder and encrypted secret storage.
   - `diagnostics/` — the on-device log.
+- `engine/` — the game engine, in its own module: GameNative's Winlator-based engine, not yet able to run a game. See `engine/README.md`.
 - `native/adblock-bridge/` — the Rust bridge to Brave's ad-block engine.
 - `native/archive-bridge/` — the C bridge to libarchive.
 - `scripts/env.sh` — toolchain paths for building.
@@ -69,4 +89,4 @@ The browser, downloader and archive code began life in [Open Reader](https://git
 
 Open Launcher is free software under the [GNU General Public License v3.0 or later](LICENSE).
 
-It builds on other people's work: AndroidX and Jetpack Compose, OkHttp and kotlinx.serialization (Apache 2.0); adblock-rust by Brave (MPL 2.0), built from source; libarchive (BSD 2-clause), liblzma from XZ Utils (0BSD) and Zstandard (BSD 3-clause), built from source; the EasyList and EasyPrivacy lists (GPL 3.0 or CC BY-SA 3.0), uBlock Origin's filter lists (GPL 3.0), Steven Black's hosts list (MIT) and the HaGeZi lists (GPL 3.0), downloaded at run time; and the Noto Sans and Noto Sans Mono fonts (licence in `licenses/`).
+It builds on other people's work: the game engine from GameNative (GPL 3.0), itself built on Winlator (LGPL 2.1 and MIT); AndroidX and Jetpack Compose, OkHttp and kotlinx.serialization (Apache 2.0); adblock-rust by Brave (MPL 2.0), built from source; libarchive (BSD 2-clause), liblzma from XZ Utils (0BSD) and Zstandard (BSD 3-clause), built from source; the EasyList and EasyPrivacy lists (GPL 3.0 or CC BY-SA 3.0), uBlock Origin's filter lists (GPL 3.0), Steven Black's hosts list (MIT) and the HaGeZi lists (GPL 3.0), downloaded at run time; and the Noto Sans and Noto Sans Mono fonts (licence in `licenses/`).

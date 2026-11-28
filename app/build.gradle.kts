@@ -246,6 +246,63 @@ val archiveBridgeHost =
     outputDir = layout.buildDirectory.dir("archive-bridge/host")
   }
 
+/** Where the game runtime's path redirector lives (see redirect.c there). */
+val redirectShimDir = rootProject.layout.projectDirectory.dir("native/redirect-shim")
+
+/**
+ * Builds a small CMake project that needs nothing but a C compiler: for each kind of Android
+ * processor when [ndkDir] is set, or for this computer when [abis] is empty.
+ */
+abstract class CmakeSimpleTask @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+  @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: DirectoryProperty
+  @get:Input abstract val libraryFile: Property<String>
+  @get:Internal abstract val ndkDir: DirectoryProperty
+  @get:Input @get:Optional abstract val ndkVersion: Property<String>
+  @get:Input abstract val abis: ListProperty<String>
+  @get:Internal abstract val workDir: DirectoryProperty
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun build() {
+    val out = outputDir.get().asFile
+    out.deleteRecursively()
+    for (abi in abis.get().ifEmpty { listOf("host") }) {
+      val buildDir = workDir.get().asFile.resolve(abi)
+      val target =
+        if (abi == "host") emptyList()
+        else listOf(
+          "-DCMAKE_TOOLCHAIN_FILE=${ndkDir.get().asFile.resolve("build/cmake/android.toolchain.cmake")}",
+          "-DANDROID_ABI=$abi",
+          "-DANDROID_PLATFORM=android-24",
+        )
+      exec.exec { commandLine(listOf("cmake", "-S", sources.get().asFile.path, "-B", buildDir.path, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=MinSizeRel") + target) }
+      exec.exec { commandLine("cmake", "--build", buildDir.path, "--parallel") }
+      buildDir.resolve(libraryFile.get()).copyTo(out.resolve(if (abi == "host") libraryFile.get() else "$abi/${libraryFile.get()}"), overwrite = true)
+    }
+  }
+}
+
+val redirectShimAndroid =
+  tasks.register<CmakeSimpleTask>("redirectShimAndroid") {
+    sources = redirectShimDir
+    libraryFile = "libol_redirect.so"
+    ndkDir = androidComponents.sdkComponents.ndkDirectory
+    ndkVersion = android.ndkVersion
+    abis = targetAbis
+    workDir = layout.buildDirectory.dir("redirect-shim/android")
+    outputDir = layout.buildDirectory.dir("generated/redirectJniLibs")
+  }
+
+/** The redirector built for this computer, so a unit test can run a real program through it. */
+val redirectShimHost =
+  tasks.register<CmakeSimpleTask>("redirectShimHost") {
+    sources = redirectShimDir
+    libraryFile = "libol_redirect.so"
+    abis = emptyList<String>()
+    workDir = layout.buildDirectory.dir("redirect-shim/host-work")
+    outputDir = layout.buildDirectory.dir("redirect-shim/host")
+  }
+
 /** The same bridge built for this computer, so the unit tests can run the real engine. */
 val adblockBridgeHost =
   tasks.register<Exec>("adblockBridgeHost") {
@@ -306,19 +363,26 @@ android {
   testOptions {
     unitTests.all {
       // The bridges are native code; tests use builds of them for this computer.
-      it.dependsOn(adblockBridgeHost, archiveBridgeHost)
+      it.dependsOn(adblockBridgeHost, archiveBridgeHost, redirectShimHost)
+      it.systemProperty("redirect.shim", layout.buildDirectory.file("redirect-shim/host/libol_redirect.so").get().asFile.path)
       it.systemProperty("archive.bridge", layout.buildDirectory.file("archive-bridge/host/libarchive_bridge.so").get().asFile.path)
       it.systemProperty("adblock.bridge", adblockBridgeDir.file("target/release/${System.mapLibraryName("adblock_bridge")}").asFile.path)
       it.testLogging.showStandardStreams = true
     }
   }
   buildFeatures { compose = true }
+  packaging {
+    // The game engine starts programs from, and preloads, the app's own native libraries, so they
+    // must be unpacked onto storage as real files instead of staying inside the APK.
+    jniLibs { useLegacyPackaging = true }
+  }
 }
 
 androidComponents {
   onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(adblockBridgeAndroid, CargoAndroidTask::outputDir)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(archiveBridgeAndroid, CmakeBridgeTask::outputDir)
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(redirectShimAndroid, CmakeSimpleTask::outputDir)
   }
 }
 
@@ -327,6 +391,9 @@ kotlin {
 }
 
 dependencies {
+  // The game engine: Wine, the display server and input, in their own module (engine/README.md).
+  implementation(project(":engine"))
+  implementation(libs.timber)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)

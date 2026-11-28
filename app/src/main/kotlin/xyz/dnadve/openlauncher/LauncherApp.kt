@@ -2,6 +2,8 @@ package xyz.dnadve.openlauncher
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
+import app.gamenative.EngineHost
 import okhttp3.OkHttpClient
 import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.download.DownloadQueue
@@ -13,6 +15,11 @@ import xyz.dnadve.openlauncher.library.NativeArchive
 import xyz.dnadve.openlauncher.library.SecretBox
 import xyz.dnadve.openlauncher.library.SecretSealer
 import xyz.dnadve.openlauncher.library.Steam
+import timber.log.Timber
+import xyz.dnadve.openlauncher.engine.EngineRuntime
+import xyz.dnadve.openlauncher.runtime.RuntimeFiles
+import xyz.dnadve.openlauncher.runtime.RuntimeInstaller
+import xyz.dnadve.openlauncher.runtime.RuntimeManifest
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +28,22 @@ class LauncherApp : Application() {
   override fun onCreate() {
     super.onCreate()
     DiagnosticLog.start(File(filesDir, "diagnostics.log"))
+    // The game engine asks its host for the app's folders; tell it who that is before anything uses it.
+    EngineHost.context = this
+    EngineRuntime.applyDefaults()
+    // The engine asks for some runtime files by name when it sets up a game's Windows folder.
+    EngineHost.runtimeFile = { id ->
+      RuntimeManifest.all.firstOrNull { it.name.substringBefore('.') == id }?.takeIf(runtimeFiles::isReady)?.let(runtimeFiles::file)
+    }
+    // What the engine reports through its own logger goes into the diagnostic log with everything else.
+    Timber.plant(
+      object : Timber.Tree() {
+        override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+          if (priority < Log.INFO) return
+          if (t != null) DiagnosticLog.error("engine", "${tag.orEmpty()} $message", t) else DiagnosticLog.log("engine", "${tag.orEmpty()} $message")
+        }
+      }
+    )
     val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
     DiagnosticLog.log(
       "app",
@@ -73,6 +96,14 @@ class LauncherApp : Application() {
   val downloader: Downloader by lazy { Downloader(httpClient) }
 
   val downloads: DownloadQueue by lazy { DownloadQueue(this, SecretSealer(secrets)) }
+
+  /**
+   * The game runtime's downloads. They go into the app's private files folder, which is where
+   * the engine expects to find the root filesystem archive.
+   */
+  val runtimeFiles: RuntimeFiles by lazy { RuntimeFiles(filesDir, downloader) }
+
+  val runtime: RuntimeInstaller by lazy { RuntimeInstaller(this) }
 
   /** Downloaded archives being unpacked into [gamesDir]. */
   val extractions: ExtractQueue by lazy { ExtractQueue(this) }

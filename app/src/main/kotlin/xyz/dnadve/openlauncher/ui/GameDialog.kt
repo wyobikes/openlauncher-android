@@ -54,6 +54,9 @@ fun GameDialog(
   onApply: (SteamResult) -> Unit,
   onClearMatch: () -> Unit,
   onDismiss: () -> Unit,
+  /** Whether the game runtime is installed; null while that is being checked. */
+  runtimeReady: Boolean? = null,
+  onPlay: () -> Unit = {},
 ) {
   var searching by remember { mutableStateOf(false) }
   // Null while Steam is being asked; a failure carries the reason instead of a guess.
@@ -70,7 +73,14 @@ fun GameDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Muted(if (game.exe.isEmpty()) "No executable chosen" else game.exe, small = true)
-        Notice("Launching games arrives with the game runtime.")
+        when {
+          game.exe.isEmpty() -> Notice("This game has no executable chosen, so it cannot be started.", warn = true)
+          runtimeReady == false -> Notice("Install the game runtime on the Proton page before playing.", warn = true)
+          else -> {
+            Button(onClick = onPlay, enabled = runtimeReady == true, modifier = Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Play") }
+            Muted("Starting games is new and untested on most devices. If it fails, the game screen shows a log you can copy.", small = true)
+          }
+        }
 
         val found = guess
         val best = found?.getOrNull()?.best
