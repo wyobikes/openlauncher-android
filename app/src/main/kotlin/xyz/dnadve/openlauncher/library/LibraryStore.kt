@@ -21,6 +21,8 @@ data class Game(
   val steamAppId: Long? = null,
   /** The game's 600×900 cover from Steam, as a file the app has saved; null until the game is matched. */
   val cover: String? = null,
+  /** Steam-style launch options, such as `DXVK_HUD=fps %command% -windowed`; see [LaunchOptions]. */
+  val launchOptions: String = "",
   val addedAt: Long = System.currentTimeMillis(),
   val lastPlayedAt: Long? = null,
 )

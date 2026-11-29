@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,15 +32,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import xyz.dnadve.openlauncher.library.Game
+import xyz.dnadve.openlauncher.library.LaunchOptions
 import xyz.dnadve.openlauncher.library.Steam
 import xyz.dnadve.openlauncher.library.SteamGuess
 import xyz.dnadve.openlauncher.library.SteamResult
+import xyz.dnadve.openlauncher.ui.theme.CodeStyle
 import xyz.dnadve.openlauncher.ui.theme.Palette
 import java.io.File
 import java.io.IOException
@@ -57,8 +64,14 @@ fun GameDialog(
   /** Whether the game runtime is installed; null while that is being checked. */
   runtimeReady: Boolean? = null,
   onPlay: () -> Unit = {},
+  onSaveLaunchOptions: (String) -> Unit = {},
+  /** Whether the game's files are in the app's games folder, the only place they may be deleted from. */
+  filesDeletable: Boolean = false,
+  onRemove: (deleteFiles: Boolean, deleteWindowsFolder: Boolean) -> Unit = { _, _ -> },
 ) {
   var searching by remember { mutableStateOf(false) }
+  var removing by remember { mutableStateOf(false) }
+  var launchOptions by remember(game.id) { mutableStateOf(game.launchOptions) }
   // Null while Steam is being asked; a failure carries the reason instead of a guess.
   val guess by
     produceState<Result<SteamGuess>?>(null, game.id, game.steamAppId) {
@@ -71,7 +84,7 @@ fun GameDialog(
     onDismissRequest = onDismiss,
     title = { Text(game.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Muted(if (game.exe.isEmpty()) "No executable chosen" else game.exe, small = true)
         when {
           game.exe.isEmpty() -> Notice("This game has no executable chosen, so it cannot be started.", warn = true)
@@ -81,6 +94,8 @@ fun GameDialog(
             Muted("Starting games is new and untested on most devices. If it fails, the game screen shows a log you can copy.", small = true)
           }
         }
+
+        LaunchOptionsField(launchOptions, saved = game.launchOptions, onChange = { launchOptions = it }, onSave = { onSaveLaunchOptions(launchOptions.trim()) })
 
         val found = guess
         val best = found?.getOrNull()?.best
@@ -112,7 +127,14 @@ fun GameDialog(
       }
     },
     confirmButton = { TextButton(onClick = onDismiss, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Close") } },
+    dismissButton = {
+      TextButton(onClick = { removing = true }, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Remove…", color = Palette.DangerText) }
+    },
   )
+
+  if (removing) {
+    RemoveDialog(game, filesDeletable, onDismiss = { removing = false }, onRemove = onRemove)
+  }
 
   if (searching) {
     SteamSearchDialog(
@@ -124,6 +146,82 @@ fun GameDialog(
       },
       onDismiss = { searching = false },
     )
+  }
+}
+
+/**
+ * The desktop's launch options box: Steam's rules, with a note of anything in it that cannot be
+ * used on Android. The text is kept as typed; Save stores it with the game.
+ */
+@Composable
+private fun LaunchOptionsField(text: String, saved: String, onChange: (String) -> Unit, onSave: () -> Unit) {
+  OutlinedTextField(
+    value = text,
+    onValueChange = onChange,
+    modifier = Modifier.fillMaxWidth(),
+    label = { Text("Launch options") },
+    placeholder = { Text("e.g. DXVK_HUD=fps %command% -windowed") },
+    textStyle = CodeStyle,
+    maxLines = 3,
+  )
+  Muted(
+    "Works like Steam's launch options: %command% is replaced by the game command, so a NAME=value before it is an environment variable " +
+      "and anything after it goes to the game. Without %command%, the text is passed to the game as arguments.",
+    small = true,
+  )
+  val ignored = remember(text) { LaunchOptions.parse(text).ignored }
+  if (ignored.isNotEmpty()) {
+    Text(
+      "Not used on Android: ${ignored.joinToString(", ")}. Programs that wrap a game, such as mangohud, do not exist here.",
+      color = Palette.WarnText,
+      style = MaterialTheme.typography.bodySmall,
+    )
+  }
+  if (text.trim() != saved) {
+    OutlinedButton(onClick = onSave, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Save launch options") }
+  }
+}
+
+/** The desktop's "Remove game?" dialog: out of the library, and optionally off the device. */
+@Composable
+private fun RemoveDialog(game: Game, filesDeletable: Boolean, onDismiss: () -> Unit, onRemove: (Boolean, Boolean) -> Unit) {
+  var deleteFiles by remember { mutableStateOf(false) }
+  var deleteWindowsFolder by remember { mutableStateOf(false) }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Remove ${game.title}?") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("This removes the game from the library.")
+        if (filesDeletable) {
+          Check("Also delete the game files", deleteFiles) { deleteFiles = it }
+          Muted(game.folder, small = true)
+        } else {
+          Muted("Its files are outside the app's games folder and are left alone.", small = true)
+        }
+        Check("Also delete its Windows folder. This deletes save games stored in it.", deleteWindowsFolder) { deleteWindowsFolder = it }
+        if (!deleteFiles && filesDeletable) Muted("Kept files can be added again with + Add game.", small = true)
+        if (deleteFiles || deleteWindowsFolder) Text("Deleted files can't be recovered.", color = Palette.WarnText, style = MaterialTheme.typography.bodySmall)
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = { onRemove(deleteFiles, deleteWindowsFolder) }, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Remove", color = Palette.DangerText) }
+    },
+    dismissButton = { TextButton(onClick = onDismiss, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Cancel") } },
+  )
+}
+
+/** A tick box with its label; the whole row toggles it, for fingers and for a controller. */
+@Composable
+private fun Check(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+  val shape = MaterialTheme.shapes.small
+  Row(
+    Modifier.fillMaxWidth().clip(shape).focusRing(shape).toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Checkbox(checked = checked, onCheckedChange = null)
+    Text(label, Modifier.weight(1f))
   }
 }
 

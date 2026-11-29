@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import xyz.dnadve.openlauncher.LauncherApp
+import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.engine.EngineRuntime
 import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.ui.theme.Palette
@@ -143,6 +144,23 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
       onPlay = {
         openId = null
         context.startActivity(GameActivity.intent(context, game))
+      },
+      onSaveLaunchOptions = { options -> app.library.replace(game.copy(launchOptions = options)) },
+      filesDeletable = File(game.folder).parentFile == app.gamesDir,
+      onRemove = { deleteFiles, deleteWindowsFolder ->
+        openId = null
+        app.library.remove(game.id)
+        // Deleting a game can take a while; the card is gone at once and the files follow.
+        scope.launch(Dispatchers.IO) {
+          app.steam.clearArt(game.id)
+          val folder = File(game.folder)
+          if (deleteFiles && folder.parentFile == app.gamesDir) {
+            DiagnosticLog.log("library", "deleting the files of \"${game.title}\": ${if (folder.deleteRecursively()) "done" else "failed"}")
+          }
+          if (deleteWindowsFolder) {
+            DiagnosticLog.log("library", "deleting the Windows folder of \"${game.title}\": ${if (EngineRuntime.deleteGameData(app, game.id)) "done" else "there was none"}")
+          }
+        }
       },
     )
   }

@@ -47,6 +47,10 @@ data class GameLaunch(
   val folder: File,
   /** The program to run, relative to [folder], with forward slashes. */
   val exe: String,
+  /** Extra environment variables for the game, set after the engine's own so they can override them. */
+  val env: Map<String, String> = emptyMap(),
+  /** Arguments passed to the game's program. */
+  val args: List<String> = emptyList(),
 )
 
 /**
@@ -151,6 +155,8 @@ class GameSession(
     envVars.remove("DXVK_FRAME_RATE")
     envVars.remove("VKD3D_FRAME_RATE")
     if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1")
+    // The player's own launch options have the last word.
+    launch.env.forEach { (name, value) -> envVars.put(name, value) }
 
     FileUtils.clear(imageFs.tmpDir)
     val launcher = BionicProgramLauncherComponent(contents, contents.getProfileByEntryName(container.wineVersion))
@@ -159,7 +165,9 @@ class GameSession(
     launcher.setContainer(container)
     launcher.setWineInfo(wineInfo)
     val windowsPath = "A:\\" + launch.exe.replace('/', '\\')
-    launcher.guestExecutable = "wine explorer /desktop=shell,${xServer.screenInfo} winhandler.exe \"$windowsPath\""
+    // Arguments follow the program, as upstream passes its "exec args"; one with a space in it is quoted.
+    val arguments = launch.args.joinToString("") { " " + if (it.isEmpty() || it.any(Char::isWhitespace)) "\"$it\"" else it }
+    launcher.guestExecutable = "wine explorer /desktop=shell,${xServer.screenInfo} winhandler.exe \"$windowsPath\"$arguments"
     launcher.setWorkingDir(exeFile.parentFile)
     launcher.isWoW64Mode = container.isWoW64Mode
     launcher.bindingPaths = container.drivesIterator().map { it[1] }.toTypedArray()

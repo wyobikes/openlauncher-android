@@ -45,6 +45,7 @@ import xyz.dnadve.openlauncher.diagnostics.DiagnosticLog
 import xyz.dnadve.openlauncher.engine.GameLaunch
 import xyz.dnadve.openlauncher.engine.GameView
 import xyz.dnadve.openlauncher.library.Game
+import xyz.dnadve.openlauncher.library.LaunchOptions
 import xyz.dnadve.openlauncher.ui.theme.CodeStyle
 import xyz.dnadve.openlauncher.ui.theme.LauncherTheme
 import xyz.dnadve.openlauncher.ui.theme.Palette
@@ -100,7 +101,9 @@ class GameActivity : ComponentActivity() {
     val view =
       GameView(
         this,
-        GameLaunch(id = game.id, title = game.title, folder = File(game.folder), exe = game.exe),
+        LaunchOptions.parse(game.launchOptions).let { options ->
+          GameLaunch(id = game.id, title = game.title, folder = File(game.folder), exe = game.exe, env = options.env, args = options.args)
+        },
         log = ::addLine,
         onExit = { code ->
           DiagnosticLog.log("game", "\"${game.title}\" ended with status $code")

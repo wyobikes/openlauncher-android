@@ -146,6 +146,16 @@ object EngineRuntime {
     onStep("Done", 100)
   }
 
+  /**
+   * Deletes the Windows folder of the game with library id [gameId]: its Wine settings and
+   * anything the game saved inside it. Returns false if there was none. Not while the game runs.
+   */
+  @JvmStatic
+  fun deleteGameData(context: Context, gameId: String): Boolean {
+    val folder = File(ImageFs.find(context).rootDir, "home/${ImageFs.USER}-$gameId")
+    return folder.isDirectory && folder.deleteRecursively()
+  }
+
   private fun installProton(context: Context, protonPackage: File) {
     val contents = ContentsManager(context)
     contents.syncContents()
