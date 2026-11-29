@@ -2,5 +2,4 @@
 <resources>
     <!-- The desktop launcher's background, shown for the instant before Compose draws. -->
     <color name="bg">#FF16181D</color>
-    <color name="ic_launcher_background">#FFFFFFFF</color>
 </resources>

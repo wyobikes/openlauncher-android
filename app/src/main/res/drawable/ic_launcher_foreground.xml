@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A handheld games console in outline, with an O on its screen: the same drawing style as Open Reader's icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Scaled about the centre so the artwork stays inside every launcher mask. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.84"
+        android:scaleY="0.84">
+        <!-- The handheld's body -->
+        <path
+            android:pathData="M29,37h50a11,11 0,0 1,11 11v12a11,11 0,0 1,-11 11h-50a11,11 0,0 1,-11 -11v-12a11,11 0,0 1,11 -11z"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+        <!-- Its screen -->
+        <path
+            android:pathData="M40,43h28a2,2 0,0 1,2 2v18a2,2 0,0 1,-2 2h-28a2,2 0,0 1,-2 -2v-18a2,2 0,0 1,2 -2z"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+        <!-- The O of Open Launcher, on the screen -->
+        <path
+            android:pathData="M54,48.5a5.5,5.5 0,1 0,0 11a5.5,5.5 0,1 0,0 -11z"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+        <!-- Direction pad -->
+        <path
+            android:pathData="M28,49.5V58.5M23.5,54H32.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="2.4" />
+        <!-- Two buttons: lines too short to see, drawn with round ends so they come out as dots -->
+        <path
+            android:pathData="M77,57.5h0.01M83,50.5h0.01"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.6" />
+    </group>
+</vector>

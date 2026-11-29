@@ -268,6 +268,19 @@ class GameSession(
     marker.writeText(PULSEAUDIO_ASSET)
   }
 
+  /** Stops the game's programs where they are and quietens its sound. See [GameView.pause]. */
+  fun pause() {
+    if (stopped) return
+    step("Paused")
+    environment?.onPause()
+  }
+
+  fun resume() {
+    if (stopped) return
+    environment?.onResume()
+    step("Continued")
+  }
+
   /** Ends the game and shuts the engine's servers down. Safe to call more than once. */
   fun stop() {
     if (stopped) return

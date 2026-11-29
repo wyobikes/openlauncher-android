@@ -58,7 +58,7 @@ Listed with their checksums in `app/.../runtime/RuntimeManifest.kt`: the root fi
 
 5. Watch for the game closing. Wine's desktop keeps running after the game's program exits, so the session asks Wine's helper for the list of running programs and ends when only Wine's own are left.
 
-Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a 1280×720 screen, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
+Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a screen of about 720 lines in the shape of the device's display, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
 
 ## What is still to do
 

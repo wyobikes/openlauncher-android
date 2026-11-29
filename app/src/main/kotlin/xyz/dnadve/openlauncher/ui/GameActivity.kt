@@ -71,6 +71,9 @@ class GameActivity : ComponentActivity() {
   private var status by mutableStateOf("Starting…")
   private var finished by mutableStateOf(false)
 
+  /** The game is frozen because the player left the app; they choose what happens next. */
+  private var paused by mutableStateOf(false)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val app = applicationContext as LauncherApp
@@ -121,7 +124,8 @@ class GameActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Palette.Console)) {
           AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
           if (logOpen) LogPanel(game)
-          if (menuOpen && !finished) GameMenu(game)
+          if (menuOpen && !finished && !paused) GameMenu(game)
+          if (paused && !finished) PausedPanel(game)
         }
       }
     }
@@ -155,6 +159,38 @@ class GameActivity : ComponentActivity() {
     finished = true
     menuOpen = false
     logOpen = true
+  }
+
+  /**
+   * Leaving the app (Home, another app, the screen turning off) freezes the game rather than
+   * letting it run unseen, using battery and playing sound. Coming back does not start it again
+   * by itself: the player is asked, because they may have come back to stop it.
+   */
+  override fun onStop() {
+    super.onStop()
+    if (!finished && gameView != null && !paused) {
+      paused = true
+      menuOpen = false
+      gameView?.pause()
+    }
+  }
+
+  private fun continueGame() {
+    paused = false
+    gameView?.resume()
+  }
+
+  /** What the player sees on coming back to a game they left: carry on, or stop it. */
+  @Composable
+  private fun PausedPanel(game: Game) {
+    AlertDialog(
+      // Nothing happens by tapping outside: the game stays frozen until one of the two is chosen.
+      onDismissRequest = {},
+      title = { Text("${game.title} is paused") },
+      text = { Muted("The game was frozen when you left it. Continue from where you were, or quit it. Quitting closes the game at once, so anything not saved in the game is lost.") },
+      confirmButton = { Button(onClick = ::continueGame, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Continue playing") } },
+      dismissButton = { OutlinedButton(onClick = ::leave, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Quit game") } },
+    )
   }
 
   /** Shuts the engine down, then closes the screen. */
@@ -221,7 +257,7 @@ class GameActivity : ComponentActivity() {
 
   // While the menu or the log is up, keys belong to the launcher's own buttons, not to the game.
   private val overlayHasInput: Boolean
-    get() = menuOpen || finished || logOpen
+    get() = menuOpen || finished || logOpen || paused
 
   // Overriding this is the ordinary way to see every key; the lint rule that objects is about a
   // helper class further up, which AndroidX marks as its own.
@@ -230,6 +266,8 @@ class GameActivity : ComponentActivity() {
     if (event.keyCode == KeyEvent.KEYCODE_BACK && !event.isFromSource(android.view.InputDevice.SOURCE_GAMEPAD)) {
       if (event.action == KeyEvent.ACTION_UP) {
         when {
+          // Back on the paused question means "carry on": the safe one of the two.
+          paused -> continueGame()
           finished -> leave()
           logOpen -> logOpen = false
           else -> menuOpen = !menuOpen

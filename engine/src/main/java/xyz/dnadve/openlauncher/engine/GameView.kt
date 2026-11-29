@@ -2,6 +2,8 @@ package xyz.dnadve.openlauncher.engine
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -44,7 +46,7 @@ class GameView(
 
   init {
     EngineRuntime.applyDefaults()
-    xServer = XServer(ScreenInfo(SCREEN_SIZE), false, false)
+    xServer = XServer(ScreenInfo(screenSizeFor(context)), false, false)
     // The picture is handed over in the byte order the default (Vulkan) renderer expects.
     AHBImage.setCpuScanoutRgba(false)
     val xServerView = XServerView(context, xServer, Container.DEFAULT_DISPLAY_RENDERER)
@@ -98,6 +100,21 @@ class GameView(
     }
   }
 
+  /**
+   * Freezes the game where it is: its programs are stopped and its sound goes quiet, so it costs
+   * no battery while the player is elsewhere. [resume] carries on from the same moment. Both
+   * return at once and do the work on a background thread.
+   */
+  fun pause() {
+    val session = session ?: return
+    thread(name = "GamePause") { runCatching { session.pause() } }
+  }
+
+  fun resume() {
+    val session = session ?: return
+    thread(name = "GameResume") { runCatching { session.resume() } }
+  }
+
   /** Give this every key event the activity gets; true means the game took it. */
   fun handleKey(event: KeyEvent): Boolean {
     val device = event.device
@@ -114,7 +131,26 @@ class GameView(
   }
 
   companion object {
-    /** The size of the game's screen. 720p is upstream's default: light enough for every supported GPU. */
-    const val SCREEN_SIZE = "1280x720"
+    /**
+     * The size of the game's screen, as "WIDTHxHEIGHT": about 720 lines, which is upstream's
+     * default and light enough for every supported GPU, in the shape of this device's display so
+     * that the picture fills it. A display close to a common shape gets the standard size for it
+     * (16:9, 16:10, 4:3), because games offer those; anything else, such as a tall phone, gets
+     * its own width.
+     */
+    fun screenSizeFor(context: Context): String {
+      val mode = (context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)?.mode
+      val longSide = maxOf(mode?.physicalWidth ?: 16, mode?.physicalHeight ?: 9)
+      val shortSide = minOf(mode?.physicalWidth ?: 16, mode?.physicalHeight ?: 9).coerceAtLeast(1)
+      return screenSizeFor(longSide.toFloat() / shortSide)
+    }
+
+    fun screenSizeFor(aspect: Float): String {
+      val standard = listOf(16f / 9f to "1280x720", 16f / 10f to "1280x800", 4f / 3f to "1280x960")
+      standard.firstOrNull { (shape, _) -> kotlin.math.abs(aspect - shape) / shape < 0.02f }?.let { return it.second }
+      // An even width, as video modes are.
+      val width = (720 * aspect / 2).toInt() * 2
+      return "${width.coerceIn(960, 2560)}x720"
+    }
   }
 }

@@ -47,6 +47,6 @@ class GameStorage(private val gamesDir: File, private val dropDir: File, private
 
   companion object {
     /** Whether [folder] is on shared storage, where a game cannot be run from. */
-    fun isOnSharedStorage(folder: File): Boolean = folder.path.startsWith("/storage/") || folder.path.startsWith("/sdcard") || folder.path.startsWith("/mnt/")
+    fun isOnSharedStorage(folder: File): Boolean = folder.path.startsWith("/storage/") || folder.path.startsWith("/mnt/")
   }
 }
