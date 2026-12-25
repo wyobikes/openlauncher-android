@@ -58,7 +58,22 @@ Listed with their checksums in `app/.../runtime/RuntimeManifest.kt`: the root fi
 
 5. Watch for the game closing. Wine's desktop keeps running after the game's program exits, so the session asks Wine's helper for the list of running programs and ends when only Wine's own are left.
 
-Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a screen of about 720 lines in the shape of the device's display, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
+Choices made for a first working launch, each of which upstream offers as a setting: the Vulkan wrapper over Turnip or the device's own GPU driver (see below), PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a screen of about 720 lines in the shape of the device's display, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
+
+## The GPU driver
+
+A game's graphics go through the graphics wrapper to a Vulkan driver, and there are two to choose from, per game:
+
+- **Turnip**, Mesa's open-source driver for Adreno GPUs. The default wherever it can be used (an Adreno GPU, Android 11 or newer), as a Turnip build is in GameNative and DroidDeck.
+- **The device's own**, the one its maker installed. Used on every other GPU, and for any game the player switches to it.
+
+Why Turnip is the default: on the test tablet (Adreno 840, Qualcomm's driver 842.52) a 64-bit Unity game ran the same on both, and a 32-bit Unity game drew its first screen on the device's own driver and then lost the graphics device (DXVK's `VK_ERROR_DEVICE_LOST`), leaving a black screen. On Turnip the same game reached its menu. The device's driver also fills the system log with `Unknown struct ... provided to vkQueueSubmit`, thousands of times a minute.
+
+The Turnip packed into the app is **DD-Turnip**, the DroidDeck project's build: Mesa's development branch with their patch set, built in the open from a public recipe ([Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers), GPL-3.0) and released with a checksum and the full source of each build ([Droid-Deck/Drivers-CI](https://github.com/Droid-Deck/Drivers-CI)). GameNative's own default drivers are individuals' builds served from its server, which is why theirs were not used. Each DD-Turnip release holds an Android driver and one for DroidDeck's Linux system; `build.gradle.kts` takes the Android one, which is in the "adrenotools" form the engine's `AdrenotoolsManager` loads (`meta.json` and `libvulkan_freedreno.so`), with the `NOTICE` that says where its source is. It needs Android 11.
+
+`EngineRuntime.installTurnip` copies it into the app's files, and `GameSession.selectGpuDriver` hands it to the wrapper through the `ADRENOTOOLS_*` variables. To move to a newer release, change the tag and checksum in `build.gradle.kts` and `EngineRuntime.TURNIP` together.
+
+Not copied from either project, for lack of a device to try them on: DroidDeck runs Turnip with `TU_DEBUG=sysmem` by default, and GameNative adds `gmem` on Adreno 710/720/732 and `nolrz` for its "gen8" builds. A player can set `TU_DEBUG` in a game's launch options.
 
 ## Making more games work
 
@@ -75,7 +90,7 @@ Checked and found unnecessary with this Proton build: upstream's Visual C++ "ins
 
 ## What is still to do
 
-1. **A Turnip GPU driver.** Upstream never uses the device's own driver on Adreno 830 to 850: it gives each a specific Turnip build. This launcher only uses the device's own, which ran the one game tried. This is probably the largest single thing for compatibility, and it needs the test device and a decision on where drivers come from.
+1. **Try Turnip on more devices.** It is the default on the strength of one tablet (see "The GPU driver" above). Older Adreno GPUs may want the `TU_DEBUG` settings the other projects use.
 2. **Per-game settings**: screen size, GPU driver, DXVK version, on-screen controls. All exist in the engine's `Container`; none has a screen here.
 3. **Build the native libraries from source** (see above).
 

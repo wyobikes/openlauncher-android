@@ -147,6 +147,44 @@ object EngineRuntime {
     onStep("Done", 100)
   }
 
+  /**
+   * The Turnip driver packed into the app: DroidDeck's build of Mesa's open-source Vulkan driver
+   * for Adreno GPUs. The name is the release it came from (see `engine/build.gradle.kts`).
+   */
+  const val TURNIP = "DD-Turnip-v1.9.0"
+
+  private const val TURNIP_ASSETS = "turnip/$TURNIP"
+
+  /**
+   * Whether [TURNIP] can be used on this device as far as can be told without asking the GPU: it
+   * is in the app, and Android is new enough for it (the driver states the oldest Android it loads
+   * on). It only works on Adreno GPUs, which is checked when a game starts.
+   */
+  @JvmStatic
+  fun isTurnipAvailable(context: Context): Boolean =
+    runCatching {
+      val meta = context.assets.open("$TURNIP_ASSETS/meta.json").use { it.readBytes().decodeToString() }
+      android.os.Build.VERSION.SDK_INT >= org.json.JSONObject(meta).optInt("minApi", 0)
+    }.getOrDefault(false)
+
+  /**
+   * Puts [TURNIP] where the engine's driver loader looks for installed drivers, copying it out of
+   * the app if it is not there or is another build. Returns false if it cannot be.
+   */
+  internal fun installTurnip(context: Context): Boolean =
+    runCatching {
+      if (!isTurnipAvailable(context)) return false
+      val folder = File(context.filesDir, "contents/adrenotools/$TURNIP")
+      folder.mkdirs()
+      for (name in context.assets.list(TURNIP_ASSETS).orEmpty()) {
+        val target = File(folder, name)
+        val size = context.assets.open("$TURNIP_ASSETS/$name").use { it.available().toLong() }
+        if (target.length() == size) continue
+        context.assets.open("$TURNIP_ASSETS/$name").use { input -> target.outputStream().use { input.copyTo(it) } }
+      }
+      File(folder, "meta.json").isFile && File(folder, "libvulkan_freedreno.so").isFile
+    }.getOrDefault(false)
+
   /** The Wine Mono release this Proton build looks for by name. */
   const val MONO = "wine-mono-10.4.1"
 

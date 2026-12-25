@@ -5,6 +5,7 @@ import android.util.Log
 import com.winlator.alsaserver.ALSAClient
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
+import com.winlator.contents.AdrenotoolsManager
 import com.winlator.contents.ContentsManager
 import com.winlator.core.Callback
 import com.winlator.core.DXVKHelper
@@ -51,7 +52,21 @@ data class GameLaunch(
   val env: Map<String, String> = emptyMap(),
   /** Arguments passed to the game's program. */
   val args: List<String> = emptyList(),
+  val gpuDriver: GpuDriver = GpuDriver.TURNIP,
 )
+
+/** Which Vulkan driver a game's graphics go through. */
+enum class GpuDriver {
+  /**
+   * Turnip, the open-source driver for Adreno GPUs packed into the app (see [EngineRuntime.TURNIP]),
+   * wherever the device can use it, and the device's own everywhere else. The default: on the test
+   * tablet a game that lost its graphics device on the maker's driver ran on this one.
+   */
+  TURNIP,
+
+  /** The one the device's maker installed, even where Turnip could be used. */
+  DEVICE,
+}
 
 /**
  * Runs one game: gives it a Windows folder (a "container") the first time, puts the pieces a game
@@ -148,9 +163,11 @@ class GameSession(
     envVars.put("MESA_DEBUG", "silent")
     envVars.put("MESA_NO_ERROR", "1")
     envVars.put("WINEPREFIX", imageFs.wineprefix)
-    // Errors, plus two things that say how a game ended: Windows programs starting and exiting
-    // with their exit codes (+process) and crashes inside them (+seh).
-    envVars.put("WINEDEBUG", "err+all,fixme-all,trace+process,warn+seh")
+    // Errors only. Wine can also trace programs starting and stopping, and exceptions inside
+    // them, but on a real game those run to thousands of lines a second: one game filled a 150 KB
+    // log in under a minute, all of it written while it was trying to play. A player chasing a
+    // failure can ask for more in the game's launch options, e.g. WINEDEBUG=+seh,+process.
+    envVars.put("WINEDEBUG", "err+all,fixme-all")
     // Warnings and errors only: at "info" DXVK lists every feature of the GPU, hundreds of lines.
     envVars.put("DXVK_LOG_LEVEL", "warn")
     envVars.put("DXVK_LOG_PATH", "none")
@@ -259,6 +276,7 @@ class GameSession(
     }
     thread(name = "GameExitWatch", isDaemon = true) {
       var seenGame = false
+      var announced = false
       var emptyChecks = 0
       while (!stopped) {
         Thread.sleep(1500)
@@ -271,7 +289,13 @@ class GameSession(
           } ?: continue
         val games = running.filter { it !in WINE_PROGRAMS }
         if (games.isNotEmpty()) {
-          if (!seenGame) step("Running: ${games.joinToString(", ")}")
+          // A program still starting up is listed before it has a name; it counts as running,
+          // but the log waits for the names.
+          val named = games.filter { it.isNotBlank() }
+          if (!announced && named.isNotEmpty()) {
+            step("Running: ${named.joinToString(", ")}")
+            announced = true
+          }
           seenGame = true
           emptyChecks = 0
         } else if (seenGame && ++emptyChecks >= 2) {
@@ -493,6 +517,10 @@ class GameSession(
     envVars.put("GALLIUM_DRIVER", "zink")
     envVars.put("LIBGL_KOPPER_DISABLE", "true")
 
+    // Adreno reads the compressed texture formats games use by itself; other GPUs have them converted.
+    val isAdreno = GPUInformation.getVendorID(null, null) == 0x5143
+    selectGpuDriver(container, config, imageFs, envVars, isAdreno)
+
     val wrapper = container.graphicsDriver.lowercase()
     if (firstBoot || wrapper != container.getExtra("lastInstalledMainWrapper")) {
       step("Installing the graphics wrapper ($wrapper)")
@@ -523,8 +551,6 @@ class GameSession(
     if (config.get("syncFrame") == "1") envVars.put("MESA_VK_WSI_DEBUG", "forcesync")
     envVars.put("WRAPPER_DISABLE_PRESENT_WAIT", config.get("disablePresentWait"))
 
-    // Adreno reads the compressed texture formats games use by itself; other GPUs have them converted.
-    val isAdreno = GPUInformation.getVendorID(null, null) == 0x5143
     val compute = config.get("bcnEmulationType") == "compute" && !isAdreno
     when (config.get("bcnEmulation")) {
       "auto" -> {
@@ -547,6 +573,36 @@ class GameSession(
     envVars.put("WRAPPER_USE_BCN_CACHE", config.get("bcnEmulationCache"))
     envVars.put("WRAPPER_BCN_GPU", if (config.get("transcoder", "cpu").equals("gpu", ignoreCase = true)) "1" else "0")
     envVars.put("WRAPPER_ASTC_BLOCK", if (config.get("quality", "low").equals("high", ignoreCase = true)) "4x4" else "8x8")
+  }
+
+  /**
+   * Points the graphics wrapper at the driver the player chose for this game. The wrapper uses
+   * the device's own driver unless it is handed another through the ADRENOTOOLS variables, which
+   * the engine's driver manager fills in for a driver installed in the app's files. The choice is
+   * also written into the Windows folder's settings (where upstream keeps it) and said in the log.
+   */
+  private fun selectGpuDriver(container: Container, config: KeyValueSet, imageFs: ImageFs, envVars: EnvVars, isAdreno: Boolean) {
+    // Turnip only drives Adreno GPUs and needs a recent Android; anywhere else the device's own
+    // driver is the only one there is, which is not worth a line in the log.
+    var turnip = launch.gpuDriver == GpuDriver.TURNIP && isAdreno && EngineRuntime.isTurnipAvailable(context)
+    if (turnip && !EngineRuntime.installTurnip(context)) {
+      step("Turnip could not be installed on this device; using the device's own driver")
+      turnip = false
+    }
+    if (turnip) {
+      AdrenotoolsManager(context).setDriverById(envVars, imageFs, EngineRuntime.TURNIP)
+      if (!envVars.has("ADRENOTOOLS_DRIVER_NAME")) {
+        step("Turnip could not be selected; using the device's own driver")
+        turnip = false
+      }
+    }
+    val version = if (turnip) EngineRuntime.TURNIP else "System"
+    if (config.get("version") != version) {
+      config.put("version", version)
+      container.graphicsDriverConfig = config.toString()
+      container.saveData()
+    }
+    step("GPU driver: " + if (turnip) "Turnip (${EngineRuntime.TURNIP})" else "the device's own")
   }
 
   /** Tells Wine which sound system to use, in the Windows folder's registry. */

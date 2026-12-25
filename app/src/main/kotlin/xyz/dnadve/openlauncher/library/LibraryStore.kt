@@ -23,9 +23,17 @@ data class Game(
   val cover: String? = null,
   /** Steam-style launch options, such as `DXVK_HUD=fps %command% -windowed`; see [LaunchOptions]. */
   val launchOptions: String = "",
+  /**
+   * Which GPU driver the game uses: [DEVICE_DRIVER] for the device's own, anything else for the
+   * usual choice, which is Turnip where the device can use it.
+   */
+  val gpuDriver: String = "",
   val addedAt: Long = System.currentTimeMillis(),
   val lastPlayedAt: Long? = null,
 )
+
+/** The value of [Game.gpuDriver] that keeps a game on the driver the device's maker installed. */
+const val DEVICE_DRIVER = "device"
 
 /** The library, saved as one JSON file. Small enough to rewrite whole on every change. */
 class LibraryStore(private val file: File) {

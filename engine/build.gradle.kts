@@ -1,5 +1,6 @@
 import java.net.URI
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 plugins {
   alias(libs.plugins.android.library)
@@ -103,8 +104,51 @@ val upstreamJniLibs =
     outputDir = layout.buildDirectory.dir("generated/upstreamJniLibs")
   }
 
+/**
+ * Turnip, the open-source Vulkan driver for Adreno GPUs, as built by the DroidDeck project
+ * ("DD-Turnip": Mesa with their patch set, GPL-3.0; each release comes with its full source).
+ * The release holds a driver for Android and one for their own Linux system; only the Android
+ * one is taken, with the notice that says where its source is. Pinned by SHA-256 like everything
+ * else here. When moving to a newer release, change the tag in EngineRuntime.TURNIP as well.
+ */
+val turnipTag = "DD-Turnip-v1.9.0"
+
+abstract class FetchTurnipTask : DefaultTask() {
+  @get:Input abstract val url: Property<String>
+  @get:Input abstract val sha256: Property<String>
+  @get:Input abstract val tag: Property<String>
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun fetch() {
+    val bytes = URI(url.get()).toURL().openStream().use { it.readBytes() }
+    val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    check(actual == sha256.get()) { "Checksum mismatch for ${url.get()}: expected ${sha256.get()}, got $actual" }
+    val wanted = mapOf("android/meta.json" to "meta.json", "android/libvulkan_freedreno.so" to "libvulkan_freedreno.so", "NOTICE" to "NOTICE")
+    val folder = outputDir.get().asFile.resolve("turnip/${tag.get()}")
+    folder.deleteRecursively()
+    folder.mkdirs()
+    ZipInputStream(bytes.inputStream()).use { zip ->
+      while (true) {
+        val entry = zip.nextEntry ?: break
+        wanted[entry.name]?.let { name -> folder.resolve(name).outputStream().use { zip.copyTo(it) } }
+      }
+    }
+    check(folder.list()?.size == wanted.size) { "${url.get()} does not hold the Android driver where it is expected" }
+  }
+}
+
+val fetchTurnip =
+  tasks.register<FetchTurnipTask>("fetchTurnip") {
+    url = "https://github.com/Droid-Deck/Drivers-CI/releases/download/$turnipTag/$turnipTag.zip"
+    sha256 = "842cd6b9b3a3325d18cb6e78fdef012253fded2be420b121c41df84d5eb85e90"
+    tag = turnipTag
+    outputDir = layout.buildDirectory.dir("generated/turnipAssets")
+  }
+
 androidComponents {
   onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(fetchTurnip, FetchTurnipTask::outputDir)
     variant.sources.assets?.addGeneratedSourceDirectory(upstreamAssets, UpstreamFolderTask::outputDir)
     variant.sources.jniLibs?.addGeneratedSourceDirectory(upstreamJniLibs, UpstreamFolderTask::outputDir)
   }

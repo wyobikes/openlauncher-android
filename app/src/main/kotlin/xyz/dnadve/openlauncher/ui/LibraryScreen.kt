@@ -146,6 +146,7 @@ fun LibraryScreen(snackbar: SnackbarHostState, openMenu: (() -> Unit)?) {
         context.startActivity(GameActivity.intent(context, game))
       },
       onSaveLaunchOptions = { options -> app.library.replace(game.copy(launchOptions = options)) },
+      onSetGpuDriver = { driver -> app.library.replace(game.copy(gpuDriver = driver)) },
       filesDeletable = File(game.folder).parentFile == app.gamesDir,
       onRemove = { deleteFiles, deleteWindowsFolder ->
         openId = null

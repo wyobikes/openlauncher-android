@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -45,6 +46,7 @@ import xyz.dnadve.openlauncher.engine.GameFacts
 import xyz.dnadve.openlauncher.engine.GameProbe
 import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.library.LaunchOptions
+import xyz.dnadve.openlauncher.library.DEVICE_DRIVER
 import xyz.dnadve.openlauncher.library.Steam
 import xyz.dnadve.openlauncher.library.SteamGuess
 import xyz.dnadve.openlauncher.library.SteamResult
@@ -70,6 +72,8 @@ fun GameDialog(
   runtimeReady: Boolean? = null,
   onPlay: () -> Unit = {},
   onSaveLaunchOptions: (String) -> Unit = {},
+  /** Given [DEVICE_DRIVER] or an empty string, as [Game.gpuDriver] holds it. */
+  onSetGpuDriver: (String) -> Unit = {},
   /** Whether the game's files are in the app's games folder, the only place they may be deleted from. */
   filesDeletable: Boolean = false,
   onRemove: (deleteFiles: Boolean, deleteWindowsFolder: Boolean) -> Unit = { _, _ -> },
@@ -79,6 +83,7 @@ fun GameDialog(
   var launchOptions by remember(game.id) { mutableStateOf(game.launchOptions) }
   // What the game's own files say about it. Null while they are being read.
   val context = LocalContext.current.applicationContext
+  val turnipAvailable = remember { EngineRuntime.isTurnipAvailable(context) }
   val facts by
     produceState<Pair<GameFacts, Boolean>?>(null, game.folder, game.exe) {
       value = if (game.exe.isEmpty()) null else withContext(Dispatchers.IO) { GameProbe.probe(File(game.folder), game.exe) to EngineRuntime.isMonoInstalled(context) }
@@ -107,6 +112,8 @@ fun GameDialog(
         }
 
         facts?.let { (found, monoInstalled) -> GameFactsBlock(found, monoInstalled) }
+
+        if (turnipAvailable) GpuDriverChoice(game.gpuDriver, onSetGpuDriver)
 
         LaunchOptionsField(launchOptions, saved = game.launchOptions, onChange = { launchOptions = it }, onSave = { onSaveLaunchOptions(launchOptions.trim()) })
 
@@ -160,6 +167,32 @@ fun GameDialog(
       onDismiss = { searching = false },
     )
   }
+}
+
+/**
+ * The choice between Turnip and the device's own GPU driver, kept per game because which one works
+ * better differs from game to game. Turnip is the usual one. Takes effect the next time the game
+ * is started.
+ */
+@Composable
+private fun GpuDriverChoice(current: String, onChoose: (String) -> Unit) {
+  Text("GPU driver", style = MaterialTheme.typography.labelLarge)
+  val shape = MaterialTheme.shapes.small
+  for ((value, label) in listOf("" to "Turnip (${EngineRuntime.TURNIP.removePrefix("DD-")})", DEVICE_DRIVER to "The device's own")) {
+    val chosen = (current == DEVICE_DRIVER) == (value == DEVICE_DRIVER)
+    Row(
+      Modifier.fillMaxWidth().clip(shape).background(Palette.Bg3).border(1.dp, if (chosen) Palette.Accent else Palette.Line, shape).focusRing(shape)
+        .selectable(selected = chosen, role = Role.RadioButton, onClick = { onChoose(value) })
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+      Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+  }
+  Muted(
+    "Turnip is the open-source driver for Adreno GPUs, and the one games are started with. " +
+      "If a game shows a black screen, draws wrongly or stops as it starts, try the device's own. On other GPUs the device's own is always used.",
+    small = true,
+  )
 }
 
 /**
