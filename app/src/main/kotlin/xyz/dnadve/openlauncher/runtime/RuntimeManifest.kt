@@ -46,6 +46,23 @@ object RuntimeManifest {
 
   val all = listOf(proton, prefixTemplate, rootFs)
 
+  /**
+   * Mono, which runs .NET Framework programs: XNA and FNA games and many small indie titles. An
+   * optional extra, fetched from WineHQ, who make it. The version is the one this Proton build
+   * looks for by name, so it changes only when [proton] does. About 225 MB once unpacked.
+   */
+  val mono =
+    RuntimeFile(
+      name = "wine-mono-10.4.1-x86.tar.xz",
+      url = "https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.tar.xz",
+      label = "Mono",
+      size = 39_590_692,
+      sha256 = "a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb",
+    )
+
+  /** What Mono takes on the device, with its download beside it while it is unpacked. */
+  const val MONO_SPACE_NEEDED: Long = 300L * 1024 * 1024
+
   val downloadSize: Long = all.sumOf { it.size }
 
   /** Roughly what the runtime takes once unpacked, plus the downloads while they are being unpacked. */

@@ -30,6 +30,50 @@ import xyz.dnadve.openlauncher.runtime.RuntimeManifest
 import xyz.dnadve.openlauncher.ui.theme.Palette
 
 /**
+ * Mono, the optional extra that runs .NET Framework games. Shown once the runtime is in, since
+ * Mono is unpacked inside it. A game that needs it says so in its own dialog.
+ */
+@SuppressLint("UsableSpace")
+@Composable
+private fun MonoCard(app: LauncherApp, free: Long) {
+  val install by app.runtime.monoState.collectAsStateWithLifecycle(null)
+  val running = install?.running == true
+  val installed by produceState<Boolean?>(null, running) { value = withContext(Dispatchers.IO) { EngineRuntime.isMonoInstalled(app) } }
+  Card(title = "Mono, for .NET games") {
+    Muted(
+      "Games written for Microsoft's .NET Framework, which includes XNA and FNA games and many small indie titles, run on Mono. " +
+        "It is optional: ${formatSize(RuntimeManifest.mono.size)} to download from WineHQ, about 225 MB on the device. A game that needs it says so when you open it in the Library."
+    )
+    when {
+      installed == true -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Wine Mono 10.4.1")
+        Tag("ready", color = Palette.OkText, line = Palette.Ok.copy(alpha = 0.5f))
+      }
+      running -> {
+        Text(install?.step ?: "Starting", style = MaterialTheme.typography.bodySmall)
+        val bar = Modifier.fillMaxWidth().height(6.dp).clip(MaterialTheme.shapes.extraSmall)
+        val fraction = install?.fraction
+        if (fraction != null) {
+          LinearProgressIndicator(progress = { fraction }, modifier = bar, color = Palette.Accent, trackColor = Palette.Bg3, drawStopIndicator = {})
+        } else {
+          LinearProgressIndicator(modifier = bar, color = Palette.Accent, trackColor = Palette.Bg3)
+        }
+        OutlinedButton(onClick = app.runtime::cancelMono, Modifier.focusRing(MaterialTheme.shapes.small)) { Text("Cancel") }
+      }
+      else -> {
+        install?.error?.let { Text("Failed: $it", color = Palette.DangerText, style = MaterialTheme.typography.bodySmall) }
+        if (free < RuntimeManifest.MONO_SPACE_NEEDED) {
+          Notice("This needs about ${formatSize(RuntimeManifest.MONO_SPACE_NEEDED)} free; the device has ${formatSize(free)}.", warn = true)
+        }
+        OutlinedButton(onClick = app.runtime::startMono, enabled = installed == false, modifier = Modifier.focusRing(MaterialTheme.shapes.small)) {
+          Text(if (install?.error != null) "Try again" else "Install Mono")
+        }
+      }
+    }
+  }
+}
+
+/**
  * The Proton page. On the desktop it lists Proton builds to download; here there is one runtime to
  * install, made of the Proton build and the Linux root filesystem it runs inside.
  */
@@ -90,6 +134,6 @@ fun ProtonScreen(openMenu: (() -> Unit)?) {
       }
     }
 
-    Notice("Launching a game from the Library is the next piece being built. Installing the runtime now gets the long download out of the way.", warn = true)
+    if (installed == true) MonoCard(app, free)
   }
 }

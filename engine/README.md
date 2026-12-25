@@ -60,9 +60,22 @@ Listed with their checksums in `app/.../runtime/RuntimeManifest.kt`: the root fi
 
 Choices made for a first working launch, each of which upstream offers as a setting: the device's own GPU driver through the Vulkan wrapper, PulseAudio sound (the engine's simpler ALSA path stuttered on a real device), FEX 2605 (the newest packed into the app), Wine's own Windows components, a screen of about 720 lines in the shape of the device's display, and `WINEDEBUG=err+all,fixme-all` so that failures show in the log.
 
+## Making more games work
+
+Everything above gets one kind of game running: a 64-bit Direct3D 11 game that brings what it needs. The pieces below widen that. They came out of reading what upstream does at launch that this launcher did not; the full audit is summarised in HANDOFF.md.
+
+- **`GameProbe`** reads a game's folder before it is started: the processor its program was built for, the graphics interfaces it links against (from the program's import tables), whether it is a .NET program, its engine, and any anti-cheat system or store launcher shipped with it. The game dialog shows this, with a plain warning for anything known not to work, and `GameSession` writes it at the top of the game's log.
+- **Fixes that follow from the files.** A mod loader's `winhttp.dll`, `version.dll`, `winmm.dll`, `dinput8.dll` or `dsound.dll` in the game's folder is loaded in place of Wine's own; a Chromium-based game (Electron, NW.js) is started with `--no-sandbox`; a game that brings its own .NET runtime gets `DOTNET_EnableWriteXorExecute=0`; Fallout 3, New Vegas and Oblivion get the install path they look up in the registry. Each is said in the log when applied. Upstream has a table of fixes keyed by store id; a game here has no store id, so these are keyed by what is in the folder.
+- **Direct3D 12.** vkd3d-proton is installed beside DXVK in every Windows folder. Upstream installs it only for games a store's records say need it.
+- **Mono** (optional, from the Proton page): WineHQ's `wine-mono-10.4.1`, the version this Proton looks for by name, unpacked into Proton's `share/wine/mono`. That is Wine's "shared install", so nothing has to be run inside Wine to install it.
+
+Left out on purpose: anything that removes or works around copy protection. Upstream carries Steamless, a Steam API emulator and related code; none of it is here, and `steampipeserver/` was already removed.
+
+Checked and found unnecessary with this Proton build: upstream's Visual C++ "installed" registry marks and its rebuilt Common-Controls 6 assembly (both are already in the starter Windows folder, made by the same build), and its "Windows components" archives of Microsoft's DirectX and Visual C++ libraries (Proton ships its own versions; Microsoft's are also not ours to redistribute).
+
 ## What is still to do
 
-1. **Make it work on a real device.** None of this has run on one yet. The places most likely to need fixing: the path redirector (upstream's does more than ours), the device GPU driver through the wrapper (a Turnip driver may be needed), and sound.
+1. **A Turnip GPU driver.** Upstream never uses the device's own driver on Adreno 830 to 850: it gives each a specific Turnip build. This launcher only uses the device's own, which ran the one game tried. This is probably the largest single thing for compatibility, and it needs the test device and a decision on where drivers come from.
 2. **Per-game settings**: screen size, GPU driver, DXVK version, on-screen controls. All exist in the engine's `Container`; none has a screen here.
 3. **Build the native libraries from source** (see above).
 

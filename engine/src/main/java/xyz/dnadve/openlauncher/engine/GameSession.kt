@@ -91,6 +91,13 @@ class GameSession(
     val exeFile = File(launch.folder, launch.exe)
     if (!exeFile.isFile) throw IOException("The game's executable is missing: ${exeFile.path}")
 
+    // What the game's files say about it goes at the top of the log: when a game fails, this is
+    // the first thing anyone diagnosing it wants to know.
+    val facts = GameProbe.probe(launch.folder, launch.exe)
+    step("This game: ${facts.summary}")
+    facts.problems(EngineRuntime.isMonoInstalled(context)).forEach { step("Note: $it") }
+    facts.notes.forEach { step("Note: $it") }
+
     val imageFs = ImageFs.find(context)
     val rootDir = imageFs.rootDir
     step("Stopping anything left from an earlier game")
@@ -130,6 +137,8 @@ class GameSession(
       container.saveData()
     }
 
+    applyRegistryFixes(facts, imageFs)
+
     val envVars = EnvVars()
     installDirectX(container)
     setUpGraphics(container, imageFs, envVars, firstBoot)
@@ -155,8 +164,19 @@ class GameSession(
     envVars.remove("DXVK_FRAME_RATE")
     envVars.remove("VKD3D_FRAME_RATE")
     if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1")
+    // Windows looks for a program's libraries along this path as well as beside the program.
+    envVars.put("WINEPATH", "A:\\")
+    // What follows from the game's own files (see GameProbe), each said in the log.
+    val overrides = LinkedHashMap<String, String>()
+    for (fix in facts.fixes) {
+      if (fix.env.isEmpty() && fix.dllOverrides.isEmpty() && fix.args.isEmpty()) continue
+      step(fix.why)
+      fix.env.forEach { (name, value) -> envVars.put(name, value) }
+      overrides.putAll(fix.dllOverrides)
+    }
     // The player's own launch options have the last word.
     launch.env.forEach { (name, value) -> envVars.put(name, value) }
+    if (overrides.isNotEmpty()) envVars.put("WINEDLLOVERRIDES", mergeDllOverrides(overrides, envVars.get("WINEDLLOVERRIDES")))
 
     FileUtils.clear(imageFs.tmpDir)
     val launcher = BionicProgramLauncherComponent(contents, contents.getProfileByEntryName(container.wineVersion))
@@ -166,7 +186,8 @@ class GameSession(
     launcher.setWineInfo(wineInfo)
     val windowsPath = "A:\\" + launch.exe.replace('/', '\\')
     // Arguments follow the program, as upstream passes its "exec args"; one with a space in it is quoted.
-    val arguments = launch.args.joinToString("") { " " + if (it.isEmpty() || it.any(Char::isWhitespace)) "\"$it\"" else it }
+    val allArguments = launch.args + facts.fixes.flatMap { it.args }.filter { it !in launch.args }
+    val arguments = allArguments.joinToString("") { " " + if (it.isEmpty() || it.any(Char::isWhitespace)) "\"$it\"" else it }
     launcher.guestExecutable = "wine explorer /desktop=shell,${xServer.screenInfo} winhandler.exe \"$windowsPath\"$arguments"
     launcher.setWorkingDir(exeFile.parentFile)
     launcher.isWoW64Mode = container.isWoW64Mode
@@ -409,15 +430,48 @@ class GameSession(
     container.saveData()
   }
 
-  /** Puts DXVK (Direct3D 9 to 11 on Vulkan) and D8VK (Direct3D 8) into the Windows folder, once per version. */
+  /**
+   * Writes what a game expects an installer to have left in the registry (see [GameProbe]).
+   * A value that is already there is left alone, so a player's own change survives.
+   */
+  private fun applyRegistryFixes(facts: GameFacts, imageFs: ImageFs) {
+    val values = facts.fixes.flatMap { fix -> fix.registry.map { fix.why to it } }
+    if (values.isEmpty()) return
+    runCatching {
+      WineRegistryEditor(File(imageFs.rootDir, ImageFs.WINEPREFIX + "/system.reg")).use { registry ->
+        registry.setCreateKeyIfNotExist(true)
+        for ((why, value) in values) {
+          if (registry.getStringValue(value.key, value.name, "").isNullOrEmpty()) {
+            step(why)
+            registry.setStringValue(value.key, value.name, value.value)
+          }
+        }
+      }
+    }.onFailure { step("A registry setting could not be written: ${it.message}") }
+  }
+
+  /**
+   * Puts DXVK (Direct3D 9 to 11 on Vulkan), D8VK (Direct3D 8) and vkd3d-proton (Direct3D 12) into
+   * the Windows folder, once per version.
+   */
   private fun installDirectX(container: Container) {
     val version = DXVKHelper.parseConfig(container.dxWrapperConfig).get("version", DefaultVersion.DXVK)
-    val wanted = "dxvk-$version"
+    val dxvk = "dxvk-$version"
+    val vkd3d = "vkd3d-${DefaultVersion.VKD3D}"
+    // Recorded together, so that a Windows folder made before Direct3D 12 was covered gets it added.
+    val wanted = "$dxvk+$vkd3d"
     if (container.getExtra("dxwrapper") == wanted) return
-    step("Installing $wanted")
+    step("Installing $dxvk and $vkd3d")
     val windowsDir = File(ImageFs.find(context).rootDir, ImageFs.WINEPREFIX + "/drive_c/windows")
-    if (!SharedComponents.extractAndLink(context, wanted, TarCompressorUtils.Type.ZSTD, "dxwrapper/$wanted.tzst", windowsDir, null)) {
-      throw IOException("$wanted could not be unpacked; it should be inside the app")
+    if (!SharedComponents.extractAndLink(context, dxvk, TarCompressorUtils.Type.ZSTD, "dxwrapper/$dxvk.tzst", windowsDir, null)) {
+      throw IOException("$dxvk could not be unpacked; it should be inside the app")
+    }
+    // Direct3D 12, by vkd3d-proton. Upstream installs it only when a game is known to need it,
+    // which it learns from a store's records; a game here is just a folder, so it is always put
+    // in. A game that never asks for Direct3D 12 never loads it. Wine's own Direct3D 12, which it
+    // replaces, is not up to running games.
+    if (!SharedComponents.extractAndLink(context, vkd3d, TarCompressorUtils.Type.ZSTD, "dxwrapper/$vkd3d.tzst", windowsDir, null)) {
+      step("$vkd3d could not be unpacked; Direct3D 12 games will not work")
     }
     val d8vk = "d8vk-${DefaultVersion.D8VK}"
     SharedComponents.extractAndLink(context, d8vk, TarCompressorUtils.Type.ZSTD, "dxwrapper/$d8vk.tzst", windowsDir, null)
@@ -433,6 +487,7 @@ class GameSession(
     val config = KeyValueSet(container.graphicsDriverConfig)
     val rootDir = imageFs.rootDir
     DXVKHelper.setEnvVars(context, DXVKHelper.parseConfig(container.dxWrapperConfig), envVars)
+    DXVKHelper.setVKD3DEnvVars(context, DXVKHelper.parseConfig(container.dxWrapperConfig), envVars)
     if (!container.isUseDRI3) envVars.put("MESA_VK_WSI_DEBUG", "sw")
     envVars.put("VK_ICD_FILENAMES", imageFs.shareDir.path + "/vulkan/icd.d/wrapper_icd.aarch64.json")
     envVars.put("GALLIUM_DRIVER", "zink")
@@ -507,6 +562,17 @@ class GameSession(
 
   companion object {
     private const val TAG = "GameSession"
+
+    /**
+     * Joins library overrides into the form Wine reads, `name=n,b;other=b`. [existing] is what is
+     * already set (by the player's launch options, say) and wins for any library it names.
+     */
+    fun mergeDllOverrides(added: Map<String, String>, existing: String?): String {
+      val current = existing.orEmpty().trim().trim('"')
+      val named = current.split(';').flatMap { it.substringBefore('=').split(',') }.map { it.trim().lowercase() }.toSet()
+      val extra = added.filterKeys { it.lowercase() !in named }.map { (name, order) -> "$name=$order" }
+      return (listOf(current).filter { it.isNotEmpty() } + extra).joinToString(";")
+    }
     private const val BUNDLED_FEX = "2605"
 
     /** PulseAudio, as upstream uses by default. The engine's simpler ALSA path stutters. */

@@ -21,6 +21,7 @@ This edition is young. The browser and the downloader work, downloaded games are
   - Back opens a menu to quit the game or show its log. If a game fails to start or ends badly, the log is shown instead, with the end of the game's own log file added, and can be copied.
   - Leaving the app freezes the game so it does not run unseen. Coming back asks whether to continue playing or quit it.
   - When the game closes, you are back in the library.
+- **Knowing what a game needs.** Before a game is ever started, its dialog says what kind of program it is (32 or 64-bit, its engine, which version of Direct3D it uses) and warns about anything known not to work here, such as an anti-cheat system. Direct3D 8 to 12, OpenGL and Vulkan games are provided for. Games written for .NET Framework (XNA and FNA among them) need Mono, an optional 40 MB install on the Proton page. Common cases are handled without being asked: a mod loader in the game's folder is loaded, and Chromium-based games are started without their sandbox.
 - **Per game.** Steam-style launch options (`DXVK_HUD=fps %command% -windowed`), and **Remove**, which can also delete the game's files and its saves.
 
 Devices (Syncthing pairing and save sync) has its page and headings in place and says plainly that it is not here yet.
@@ -52,7 +53,7 @@ The app targets Android 9 (API 28) on purpose. From Android 10, an app that targ
 
 Games start and can be played. What is left, roughly in order:
 
-1. **Make it dependable.** One game on one device proves the path, not the product. More games and more devices need trying, and the sound needs judging by ear on more than one of them. The device's own GPU driver is the only one used so far; many games will want a Turnip driver, which the engine supports but the app does not offer yet.
+1. **Make it dependable.** One game on one device proves the path, not the product. More games and more devices need trying; Direct3D 12, 32-bit and .NET games are provided for but have not been run on a device. The device's own GPU driver is the only one used so far, where GameNative gives every recent Adreno a Turnip driver instead; offering one is probably the largest single step for compatibility.
 2. **Per-game settings.** Screen size, GPU driver, the DirectX layer and the x86 translator's speed-against-accuracy presets are all fixed choices today. The engine has every one of them as a setting; none has a screen here.
 3. **Playing without a controller.** On-screen buttons and sticks for games that need a keyboard or mouse buttons. A tap is only a left click for now.
 4. **Staying alive in the background.** A paused game is not protected: Android may close it if you stay away long enough. A notification that holds it, with Continue and Quit on it, would fix that.

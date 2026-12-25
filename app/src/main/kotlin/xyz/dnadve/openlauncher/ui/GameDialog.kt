@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,12 +33,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import xyz.dnadve.openlauncher.engine.EngineRuntime
+import xyz.dnadve.openlauncher.engine.GameFacts
+import xyz.dnadve.openlauncher.engine.GameProbe
 import xyz.dnadve.openlauncher.library.Game
 import xyz.dnadve.openlauncher.library.LaunchOptions
 import xyz.dnadve.openlauncher.library.Steam
@@ -72,6 +77,12 @@ fun GameDialog(
   var searching by remember { mutableStateOf(false) }
   var removing by remember { mutableStateOf(false) }
   var launchOptions by remember(game.id) { mutableStateOf(game.launchOptions) }
+  // What the game's own files say about it. Null while they are being read.
+  val context = LocalContext.current.applicationContext
+  val facts by
+    produceState<Pair<GameFacts, Boolean>?>(null, game.folder, game.exe) {
+      value = if (game.exe.isEmpty()) null else withContext(Dispatchers.IO) { GameProbe.probe(File(game.folder), game.exe) to EngineRuntime.isMonoInstalled(context) }
+    }
   // Null while Steam is being asked; a failure carries the reason instead of a guess.
   val guess by
     produceState<Result<SteamGuess>?>(null, game.id, game.steamAppId) {
@@ -94,6 +105,8 @@ fun GameDialog(
             Muted("Starting games is new and untested on most devices. If it fails, the game screen shows a log you can copy.", small = true)
           }
         }
+
+        facts?.let { (found, monoInstalled) -> GameFactsBlock(found, monoInstalled) }
 
         LaunchOptionsField(launchOptions, saved = game.launchOptions, onChange = { launchOptions = it }, onSave = { onSaveLaunchOptions(launchOptions.trim()) })
 
@@ -147,6 +160,22 @@ fun GameDialog(
       onDismiss = { searching = false },
     )
   }
+}
+
+/**
+ * What kind of program the game is, and anything known to stand in its way here, read from its
+ * files before it is ever started (see [GameProbe]).
+ */
+@Composable
+private fun GameFactsBlock(facts: GameFacts, monoInstalled: Boolean) {
+  // Wraps onto a second line on a narrow screen instead of squeezing the last label.
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    facts.arch?.let { Tag(it.label) }
+    facts.engine?.let { Tag(it) }
+    facts.graphics.forEach { Tag(it) }
+  }
+  facts.problems(monoInstalled).forEach { Notice(it, warn = true) }
+  facts.notes.forEach { Muted(it, small = true) }
 }
 
 /**

@@ -15,6 +15,7 @@ import com.winlator.contents.ContentProfile
 import com.winlator.contents.ContentsManager
 import com.winlator.core.DefaultVersion
 import com.winlator.core.FileUtils
+import com.winlator.core.TarCompressorUtils
 import com.winlator.xenvironment.ImageFs
 import com.winlator.xenvironment.ImageFsInstaller
 import java.io.File
@@ -144,6 +145,46 @@ object EngineRuntime {
     installRedirector(context, imageFs)
     if (!isInstalled(context)) throw IOException("The runtime was unpacked but is not complete. Check the diagnostic log.")
     onStep("Done", 100)
+  }
+
+  /** The Wine Mono release this Proton build looks for by name. */
+  const val MONO = "wine-mono-10.4.1"
+
+  private fun monoHome(context: Context) = File(protonDir(context), "share/wine/mono")
+
+  /**
+   * Whether Mono, which runs .NET Framework programs (XNA and FNA games among them), is in place.
+   * It is an optional extra: most games do not need it and it is another 225 MB.
+   */
+  @JvmStatic
+  fun isMonoInstalled(context: Context): Boolean = File(monoHome(context), "$MONO/bin/libmono-2.0-x86_64.dll").isFile
+
+  /**
+   * Unpacks WineHQ's Mono package [archive] (`wine-mono-…-x86.tar.xz`) into Proton's own shared
+   * folder, which is where Wine looks for it and where every game's Windows folder then finds it.
+   * This is the "shared install" Linux distributions use; nothing has to be run inside Wine.
+   * Throws [IOException] with a message meant for the user.
+   */
+  @JvmStatic
+  fun installMono(context: Context, archive: File) {
+    if (!protonDir(context).resolve("bin").isDirectory) throw IOException("Install the game runtime first; Mono goes inside it.")
+    val home = monoHome(context)
+    // Unpacked under another name first, so a half-unpacked Mono is never taken for a whole one.
+    val staging = File(home, ".installing")
+    staging.deleteRecursively()
+    if (!staging.mkdirs()) throw IOException("Could not create ${staging.path}")
+    try {
+      if (!TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, archive, staging)) {
+        throw IOException("Mono could not be unpacked. The device may be out of space, or the download was damaged.")
+      }
+      val unpacked = File(staging, MONO)
+      if (!File(unpacked, "bin/libmono-2.0-x86_64.dll").isFile) throw IOException("The Mono package does not contain $MONO as expected")
+      val target = File(home, MONO)
+      target.deleteRecursively()
+      if (!unpacked.renameTo(target)) throw IOException("Could not move Mono into place")
+    } finally {
+      staging.deleteRecursively()
+    }
   }
 
   /**

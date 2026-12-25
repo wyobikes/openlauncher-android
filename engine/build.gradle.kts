@@ -24,6 +24,8 @@ val upstreamFiles =
     Upstream("app/src/legacy/assets/graphics_driver/zink_dlls.tzst", "assets/graphics_driver/zink_dlls.tzst", "efe27f0de6a55bfb6c2e9eab79b6baaae64b35af81ce49c097de6b720f258cbb"),
     Upstream("app/src/main/assets/dxwrapper/dxvk-2.6.1-gplasync.tzst", "assets/dxwrapper/dxvk-2.6.1-gplasync.tzst", "b397293f0018a063fde5ec67030d44461e67606c645e9b81bfd845c5177fe158"),
     Upstream("app/src/legacy/assets/dxwrapper/d8vk-1.0.tzst", "assets/dxwrapper/d8vk-1.0.tzst", "5e18deb3deedc937dad9974013c2039f8110f9baf6a520c4310ec888d8a59511"),
+    // vkd3d-proton: Direct3D 12 on Vulkan.
+    Upstream("app/src/main/assets/dxwrapper/vkd3d-2.14.1.tzst", "assets/dxwrapper/vkd3d-2.14.1.tzst", "b17d32de8178201f15a49ac5cd137778f8477c7fe75343963e2158b86a8159ba"),
     Upstream("app/src/main/assets/fexcore/fexcore-2605.tzst", "assets/fexcore/fexcore-2605.tzst", "2de0a0502190bfc96e62f1f9a252dec9cd81b59c3fbda763dfc5bea812afd437"),
     Upstream("app/src/main/assets/wowbox64/wowbox64-0.4.2.tzst", "assets/wowbox64/wowbox64-0.4.2.tzst", "90e6fefea2c9189c2556d6e0661ec4325dfc41fa82413a44a2485ae223e38efd"),
     Upstream("app/src/legacy/jniLibs/arm64-v8a/libwinlator.so", "jniLibs/arm64-v8a/libwinlator.so", "36f8266494eb2208faab90a8d3063bb087d6f819ad1c20d283f5731445d97246"),
